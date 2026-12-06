@@ -1184,9 +1184,13 @@ const PH = {
   jumpV: 3.5, dblV: 3.1, maxFall: 3.4,
   glideFall: 0.55, glideMax: 1.95,
   coyote: 6, buffer: 7,
+  // Handy: mehr Spielraum an Kanten, weil der Daumen langsamer ist als eine Taste
+  coyoteTouch: 15, bufferTouch: 12, edgeFall: 0.22,
   crouchMax: 0.55, slideFric: 0.035, slideMin: 1.0,
   climbDur: 24
 };
+
+const touchHilfe = () => typeof Daumen !== 'undefined' && Daumen.on;
 
 const Abil = { double: false, grab: false, glide: false, knife: false, sword: false, hammer: false };
 
@@ -1302,7 +1306,7 @@ function playerUpdate() {
   if (P.state === 'win') dir = 0;
   if (P.atkT > 0 && P.atkW === 'hammer' && P.onG) dir = 0;   // der Hammer ist schwer
 
-  if (Input.pressed.jump && P.state === 'normal') P.buf = PH.buffer; else if (P.buf > 0) P.buf--;
+  if (Input.pressed.jump && P.state === 'normal') P.buf = touchHilfe() ? PH.bufferTouch : PH.buffer; else if (P.buf > 0) P.buf--;
   if (P.grabCD > 0) P.grabCD--;
 
   // Ducken und Rutschen
@@ -1346,7 +1350,7 @@ function playerUpdate() {
   if (dir !== 0 && !P.slide) P.face = dir;
 
   // Springen
-  if (P.onG) { P.coyote = PH.coyote; P.canDouble = Abil.double; }
+  if (P.onG) { P.coyote = touchHilfe() ? PH.coyoteTouch : PH.coyote; P.canDouble = Abil.double; }
   else if (P.coyote > 0) P.coyote--;
   if (P.buf > 0 && P.state === 'normal') {
     if (P.coyote > 0 && canStand()) doJump();
@@ -1366,6 +1370,9 @@ function playerUpdate() {
   if (Abil.glide && !P.onG && U && P.dblUsed && P.vy > 0.4 && !P.gliding) { P.gliding = true; Sfx.glide(); }
   if (P.gliding && P.vy > PH.glideFall) P.vy = Math.max(PH.glideFall, P.vy - 0.4);
   if (P.vy > PH.maxFall) P.vy = PH.maxFall;
+  // Handy: über die Kante gelaufen und noch nicht gesprungen? Kurz in der Luft schweben,
+  // damit der Sprung (Daumen nach oben) noch von der Kantenhöhe aus klappt.
+  if (touchHilfe() && !P.onG && P.coyote > 0 && P.vy > PH.edgeFall) P.vy = PH.edgeFall;
 
   // Bewegen
   const wasG = P.onG, preVy = P.vy;
@@ -3860,7 +3867,7 @@ if (MOBIL) {
     const len = Math.hypot(dx, dy);
     if (len > r) { dx *= r / len; dy *= r / len; }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    const want = { left: dx < -r * 0.35, right: dx > r * 0.35, jump: dy < -r * 0.5, down: dy > r * 0.55 };
+    const want = { left: dx < -r * 0.35, right: dx > r * 0.35, jump: dy < -r * 0.38, down: dy > r * 0.55 };
     for (const k in want) if (want[k] !== Daumen.dir[k]) { Daumen.dir[k] = want[k]; touchSet(k, want[k]); }
   }
   function stickEnd() {
