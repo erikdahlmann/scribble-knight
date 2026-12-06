@@ -395,6 +395,101 @@ function makePaper() {
   });
 }
 
+// ---------- Zeichen-Helfer für Gegner und Endgegner ----------
+// Buntstift-Look: weiche Kurven, Papier darunter, Farbe darüber, Graphit-Schatten nach unten,
+// Schraffur in Farbe, Leuchten für Augen und Glut. Alles in Welt-Einheiten.
+const DUNKEL = '30,26,34';
+
+// Catmull-Rom-Kurve durch die Punkte; gibt dichtere Punkte zurück
+function kurve(pts, zu = false, n = 4) {
+  const N = pts.length, out = [];
+  if (N < 3) return pts.slice();
+  const Q = i => zu ? pts[(i + N) % N] : pts[Math.max(0, Math.min(N - 1, i))];
+  const last = zu ? N : N - 1;
+  for (let i = 0; i < last; i++) {
+    const p0 = Q(i - 1), p1 = Q(i), p2 = Q(i + 1), p3 = Q(i + 2);
+    for (let k = 0; k < n; k++) {
+      const t = k / n, t2 = t * t, t3 = t2 * t;
+      const c = j => 0.5 * (2 * p1[j] + (p2[j] - p0[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (3 * p1[j] - p0[j] - 3 * p2[j] + p3[j]) * t3);
+      out.push([c(0), c(1)]);
+    }
+  }
+  out.push(zu ? out[0] : pts[N - 1].slice());
+  return out;
+}
+function pfad(g, pts) { g.beginPath(); pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); }
+function rahmen(pts) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const [x, y] of pts) { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; }
+  return { x0, y0, x1, y1 };
+}
+// Farbe mischen (für Stein-Werden): k = 0 Farbe a, k = 1 Farbe b
+function mische(a, b, k) {
+  const A = a.split(',').map(Number), B = b.split(',').map(Number);
+  return A.map((v, i) => Math.round(v + (B[i] - v) * k)).join(',');
+}
+// Fläche: Papier, Farbe, Schatten von oben (hell) nach unten (dunkel)
+function flaeche(g, pts, rgb, a = 0.6, sch = 0.38, oben = 0.45) {
+  pfad(g, pts); g.fillStyle = PAPER_FILL; g.fill();
+  if (rgb) { g.fillStyle = `rgba(${rgb},${a})`; g.fill(); }
+  if (sch > 0) {
+    const b = rahmen(pts);
+    const gr = g.createLinearGradient(0, b.y0, 0, b.y1);
+    gr.addColorStop(0, 'rgba(255,255,255,0.18)'); gr.addColorStop(oben, `rgba(${DUNKEL},0)`); gr.addColorStop(1, `rgba(${DUNKEL},${sch})`);
+    pfad(g, pts); g.fillStyle = gr; g.fill();
+  }
+}
+// Glanz: weicher heller Fleck
+function glanz(g, x, y, r, a = 0.5) {
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, `rgba(255,255,250,${a})`); gr.addColorStop(1, 'rgba(255,255,250,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+}
+// Leuchten: Augen, Glut, Feuer
+function leuchten(g, x, y, r, rgb, a = 0.8) {
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, `rgba(${rgb},${a})`); gr.addColorStop(0.45, `rgba(${rgb},${a * 0.45})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+}
+// Umriss mit zwei Strichen; Farbe optional
+function umriss(g, pts, w, a, r, rgb, passes = 2) {
+  const old = inkCol; if (rgb) inkCol = rgb;
+  sketchPoly(g, pts, { w, a, jit: 0.08, passes, rng: r });
+  inkCol = old;
+}
+function linie(g, x0, y0, x1, y1, w, a, r, rgb) {
+  const old = inkCol; if (rgb) inkCol = rgb;
+  sketchLine(g, x0, y0, x1, y1, { w, a, jit: 0.1, over: 0.15, passes: 1, rng: r });
+  inkCol = old;
+}
+// Schraffur in einer Farbe innerhalb einer Form
+function schraffur(g, pts, sp, dir, r, rgb, a = 0.4, lw = 0.22) {
+  const old = inkCol; if (rgb) inkCol = rgb;
+  hatchIn(g, pts, sp, dir, r, a, lw);
+  inkCol = old;
+}
+// Fellstriche: kurze Striche entlang einer Linie, nach außen (n = Normale-Richtung ±1)
+function fell(g, pts, len, n, a, r, rgb, jede = 1) {
+  const old = inkCol; if (rgb) inkCol = rgb;
+  g.beginPath();
+  for (let i = 1; i < pts.length - 1; i += jede) {
+    const p = pts[i], q = pts[i + 1], dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy) || 1;
+    const nx = -dy / L * n, ny = dx / L * n, l = len * (0.6 + r() * 0.6);
+    g.moveTo(p[0], p[1]); g.lineTo(p[0] + nx * l + dx / L * l * 0.5, p[1] + ny * l + dy / L * l * 0.5);
+  }
+  g.lineWidth = 0.28; g.strokeStyle = ink(a); g.stroke();
+  inkCol = old;
+}
+// Punkt (Pupille, Nüster)
+function punkt(g, x, y, s, rgb = DUNKEL, a = 0.95) { g.beginPath(); g.arc(x, y, s, 0, Math.PI * 2); g.fillStyle = `rgba(${rgb},${a})`; g.fill(); }
+// weicher Bodenschatten
+function bodenschatten(g, x, y, w, a = 0.18) { g.beginPath(); g.ellipse(x, y - 0.2, w, Math.max(0.8, w * 0.18), 0, 0, Math.PI * 2); g.fillStyle = `rgba(${DUNKEL},${a})`; g.fill(); }
+// Zahn (spitzes Dreieck, weiß mit Strich)
+function zahn(g, a, b, c, r, al = 0.9) {
+  pfad(g, [a, b, c]); g.fillStyle = 'rgba(252,250,240,0.98)'; g.fill();
+  sketchPoly(g, [a, b, c], { w: 0.22, a: al, jit: 0.03, passes: 1, rng: r });
+}
+
 // ---------- Level ----------
 // Kachelcodes: 0 leer, 1 Stein, 2 Stacheln, 3 Bröckelstein (bricht unter den Füßen weg), 4 rissige Mauer (nur der Hammer zerschlägt sie),
 // 5 Gitter am Arena-Eingang (zu während des Kampfes), 6 Gitter am Arena-Ausgang (zu, bis der Endgegner besiegt ist)
@@ -973,10 +1068,10 @@ const LEVELS = [
       [20, 'Erdhügel? Da wohnt ein Wurm. Wenn es bebt, kommt er raus.'],
       [92, 'Ein großes Loch. Die Brocken halten nicht lange.'],
       [121, 'Rissige Wand: Hammer!'],
-      [146, 'Der Ausgang ist nah. Dahinter wohnt der Drache.']
+      [146, 'Der Ausgang ist nah. Dahinter wohnt die Drachin.']
     ]
   },
-  // ---------------- Level 15: Drachenhort, Lavablasen und Ignivar ----------------
+  // ---------------- Level 15: Drachenhort, Lavablasen und Kira ----------------
   {
     id: 'level15', name: 'Level 15 · Drachenhort', W: 150, H: 50, timer: 0, bild: 'level15', musik: 'hort', bildDeckung: 0.6,
     abil: ['knife', 'sword', 'hammer', 'double', 'grab', 'glide', 'dash'],
@@ -1006,7 +1101,7 @@ const LEVELS = [
     hints: [
       [0, 'Der Drachenhort. Aus der Lava springen glühende Blasen.'],
       [60, 'Feuer aus dem Boden. Dann wird es still … zu still.'],
-      [85, 'Ignivar. Nur sein Kopf ist verwundbar.']
+      [85, 'Kira. Nur ihr Kopf ist verwundbar.']
     ]
   },
   // ---------------- Übungsgebiet ----------------
@@ -2941,197 +3036,7 @@ function makeBones(e) {
 }
 
 // ---------- Zeichnen ----------
-function drawEnemies(g) {
-  for (const e of Enemies) {
-    if (e.state === 'dead' && e.deadT > (e.type === 'guard' ? 240 : 120)) continue;
-    if (EXTRA[e.type]) EXTRA[e.type].draw(g, e);
-    else if (e.type === 'bat') drawBat(g, e);
-    else if (e.type === 'spider') drawSpider(g, e);
-    else if (e.type === 'guard') drawGuard(g, e);
-    else drawGhost(g, e);
-  }
-}
-
-function drawBat(g, e) {
-  const r = srand(Math.floor(Game.t / 5) * 59 + e.hx);
-  const shake = e.state === 'windup' ? (Math.random() - 0.5) * 0.8 : 0;
-  const x = e.x + shake, y = e.y, f = e.face;
-  const hang = e.state === 'hang', dead = e.state === 'dead';
-  const a = dead ? Math.max(0, 0.85 - e.deadT / 140) : (e.flash > 0 && (e.flash >> 1) % 2 ? 0.3 : 0.88);
-  const o = (w, al = a) => ({ w, a: al, jit: 0.06, rng: r, passes: 1 });
-  g.save();
-  g.lineCap = 'round'; g.lineJoin = 'round';
-  if (hang) {
-    sketchLine(g, x - 0.6, y - 3, x - 0.4, y - 1.6, o(0.25));
-    sketchLine(g, x + 0.6, y - 3, x + 0.4, y - 1.6, o(0.25));
-    sketchPoly(g, [[x - 1.6, y - 1.6], [x - 2.0, y + 1.5], [x - 0.8, y + 3.4], [x + 0.8, y + 3.4], [x + 2.0, y + 1.5], [x + 1.6, y - 1.6], [x - 1.6, y - 1.6]], { ...o(0.4), passes: 2 });
-    g.beginPath(); for (let i = 0; i < 4; i++) { g.moveTo(x - 1.5 + i * 0.9, y - 1.2); g.lineTo(x - 1.2 + i * 0.7, y + 2.6); }
-    g.lineWidth = 0.18; g.strokeStyle = ink(0.4); g.stroke();
-    sketchPoly(g, [[x - 1.0, y + 3.3], [x - 1.3, y + 4.6], [x - 0.3, y + 3.5]], o(0.25));
-    sketchPoly(g, [[x + 1.0, y + 3.3], [x + 1.3, y + 4.6], [x + 0.3, y + 3.5]], o(0.25));
-    sketchLine(g, x - 0.9, y + 2.5, x - 0.3, y + 2.5, o(0.2));
-    sketchLine(g, x + 0.3, y + 2.5, x + 0.9, y + 2.5, o(0.2));
-    g.restore(); return;
-  }
-  const flap = dead ? 0.2 : e.state === 'dive' ? -0.6 : Math.sin(e.t * 0.55);
-  for (const side of [-1, 1]) {
-    const tip = [x + side * 6.5, y - 1.5 - flap * 3.5];
-    const mid = [x + side * 3.5, y - 2.2 - flap * 2.2];
-    const pts = [[x + side * 1.2, y - 0.8], mid, tip, [x + side * 5.2, y + 0.8 - flap * 1.6], [x + side * 4.2, y + 0.2 - flap * 1.0], [x + side * 3.0, y + 1.2 - flap * 0.8], [x + side * 1.4, y + 0.8]];
-    sketchPoly(g, pts, { ...o(0.35), passes: 2 });
-    sketchLine(g, mid[0], mid[1], x + side * 3.0, y + 1.2 - flap * 0.8, o(0.18, a * 0.5));
-  }
-  sketchCircle(g, x, y + 0.6, 1.7, { w: 0.4, a, passes: 2, rng: r });
-  g.beginPath(); for (let i = 0; i < 4; i++) { g.moveTo(x - 1.2 + i * 0.7, y + 1.9); g.lineTo(x - 0.6 + i * 0.7, y - 0.6); }
-  g.lineWidth = 0.18; g.strokeStyle = ink(a * 0.45); g.stroke();
-  sketchPoly(g, [[x - 1.0, y - 0.6], [x - 1.4, y - 2.4], [x - 0.3, y - 1.0]], o(0.28));
-  sketchPoly(g, [[x + 1.0, y - 0.6], [x + 1.4, y - 2.4], [x + 0.3, y - 1.0]], o(0.28));
-  if (dead) {
-    for (const s of [-1, 1]) { sketchLine(g, x + s * 0.7 - 0.25, y + 0.1, x + s * 0.7 + 0.25, y + 0.6, o(0.18)); sketchLine(g, x + s * 0.7 - 0.25, y + 0.6, x + s * 0.7 + 0.25, y + 0.1, o(0.18)); }
-  } else {
-    g.fillStyle = ink(a);
-    for (const s of [-1, 1]) {
-      g.beginPath(); g.arc(x + s * 0.65 + f * 0.2, y + 0.35, 0.22, 0, Math.PI * 2); g.fill();
-      sketchLine(g, x + s * 1.1 + f * 0.2, y - 0.25, x + s * 0.25 + f * 0.2, y + 0.05, o(0.22));
-    }
-    sketchPoly(g, [[x - 0.5 + f * 0.2, y + 1.2], [x - 0.3 + f * 0.2, y + 1.7], [x - 0.1 + f * 0.2, y + 1.2]], o(0.15));
-    sketchPoly(g, [[x + 0.1 + f * 0.2, y + 1.2], [x + 0.3 + f * 0.2, y + 1.7], [x + 0.5 + f * 0.2, y + 1.2]], o(0.15));
-  }
-  if (e.state === 'windup') {
-    sketchLine(g, x, y - 6.5, x, y - 4.5, o(0.35, 0.8));
-    g.beginPath(); g.arc(x, y - 3.7, 0.2, 0, Math.PI * 2); g.fillStyle = ink(0.8); g.fill();
-  }
-  g.restore();
-}
-
-function drawSpider(g, e) {
-  const r = srand(Math.floor(Game.t / 5) * 71 + e.ax);
-  const dead = e.state === 'dead';
-  const a = dead ? Math.max(0, 0.85 - e.deadT / 120) : (e.flash > 0 && (e.flash >> 1) % 2 ? 0.3 : 0.88);
-  const x = e.x, y = e.y;
-  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
-  // Faden
-  if (!dead) sketchLine(g, e.ax, e.ay, x, y - 2, { w: 0.18, a: 0.55, jit: 0.05, over: 0, passes: 1, rng: r });
-  // Beine: vier je Seite, zappeln
-  const kick = e.state === 'drop' || e.state === 'climb' ? Math.sin(Game.t * 0.6) : Math.sin(Game.t * 0.15) * 0.4;
-  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
-    const k = (i % 2 ? kick : -kick) * 0.5, by = y - 1 + i * 0.7;
-    sketchPoly(g, [[x + s * 1.2, by], [x + s * (2.8 + k * 0.3), by - 1.6 + i * 0.3 + k], [x + s * (3.8 + i * 0.2), by + 1 + i * 0.4]], { w: 0.22, a, jit: 0.04, passes: 1, rng: r });
-  }
-  // Körper und Kopf
-  sketchCircle(g, x, y - 0.6, 1.7, { w: 0.35, a, passes: 2, rng: r });
-  g.beginPath(); for (let i = 0; i < 4; i++) { g.moveTo(x - 1.3 + i * 0.8, y + 0.7); g.lineTo(x - 0.8 + i * 0.8, y - 1.9); }
-  g.lineWidth = 0.18; g.strokeStyle = ink(a * 0.5); g.stroke();
-  sketchCircle(g, x, y + 1.6, 1.0, { w: 0.3, a, passes: 1, rng: r });
-  if (dead) { sketchLine(g, x - 0.7, y + 1.3, x - 0.2, y + 1.8, { w: 0.15, a, passes: 1, rng: r }); sketchLine(g, x + 0.2, y + 1.3, x + 0.7, y + 1.8, { w: 0.15, a, passes: 1, rng: r }); }
-  else {
-    g.fillStyle = ink(a);
-    for (const [ex, ey] of [[-0.45, 1.5], [0.45, 1.5], [-0.2, 1.1], [0.2, 1.1]]) { g.beginPath(); g.arc(x + ex, y + ey, ex * ex > 0.1 ? 0.18 : 0.12, 0, Math.PI * 2); g.fill(); }
-    sketchLine(g, x - 0.3, y + 2.4, x - 0.15, y + 2.9, { w: 0.15, a, passes: 1, over: 0, rng: r });
-    sketchLine(g, x + 0.3, y + 2.4, x + 0.15, y + 2.9, { w: 0.15, a, passes: 1, over: 0, rng: r });
-  }
-  g.restore();
-}
-
-// Skelett mit rundem Schild und rostigem Säbel
-function drawGuard(g, e) {
-  const r = srand(Math.floor(Game.t / 5) * 83 + e.hx);
-  const f = e.face;
-  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
-  if (e.state === 'dead') {
-    const a = e.deadT > 180 ? Math.max(0, 0.85 - (e.deadT - 180) / 60) : 0.85;
-    for (const b of e.bones) {
-      const ca = Math.cos(b.a), sa = Math.sin(b.a), o = { w: 0.35, a, jit: 0.04, over: 0, passes: 1, rng: r };
-      if (b.k === 'skull') { sketchCircle(g, b.x, b.y, 1.6, { w: 0.35, a, passes: 1, rng: r }); g.fillStyle = ink(a); g.beginPath(); g.arc(b.x + ca * 0.6, b.y + sa * 0.6 - 0.2, 0.4, 0, Math.PI * 2); g.fill(); }
-      else if (b.k === 'shield') sketchCircle(g, b.x, b.y, 2.4, { w: 0.4, a, passes: 1, rng: r });
-      else { const L = b.k === 'sword' ? 3.5 : b.k === 'rib' ? 1.6 : 1.4; sketchLine(g, b.x - ca * L, b.y - sa * L, b.x + ca * L, b.y + sa * L, o); }
-    }
-    g.restore(); return;
-  }
-  const a = e.flash > 0 && (e.flash >> 1) % 2 ? 0.3 : 0.88;
-  const x = e.x, y = e.y, ph = e.ph;
-  const o = (w, al = a) => ({ w, a: al, jit: 0.05, over: 0, passes: 1, rng: r });
-  const X = (dx) => x + dx * f;   // dx in Blickrichtung
-  const stun = e.state === 'stun', charge = e.state === 'charge';
-  const lean = charge && e.t > 16 ? 0.9 : stun ? -0.8 : 0;
-  // Beine
-  const s = Math.sin(ph), c = Math.cos(ph);
-  const hip = [X(lean * 0.3), y - 5.2];
-  for (const [ph2, al] of [[0, a], [Math.PI, a * 0.6]]) {
-    const ss = Math.sin(ph + ph2);
-    const foot = [X(ss * 1.8), y - Math.max(0, Math.cos(ph + ph2)) * 0.8];
-    const knee = [lerp(hip[0], foot[0], 0.5) + f * 0.7, lerp(hip[1], foot[1], 0.5)];
-    sketchPoly(g, [hip, knee, foot], { w: 0.3, a: al, jit: 0.05, passes: 1, rng: r });
-    sketchLine(g, foot[0], foot[1], foot[0] + f * 1.2, foot[1], o(0.3, al));
-  }
-  // Wirbelsäule und Rippen
-  const neck = [X(lean), y - 10.2];
-  sketchLine(g, hip[0], hip[1], neck[0], neck[1], o(0.3));
-  g.beginPath();
-  for (let i = 0; i < 3; i++) { const yy = y - 9.3 + i * 1.1, xx = lerp(neck[0], hip[0], 0.15 + i * 0.2); g.moveTo(xx - 1.4, yy + 0.3); g.quadraticCurveTo(xx, yy - 0.5, xx + 1.4, yy + 0.3); }
-  g.lineWidth = 0.25; g.strokeStyle = ink(a * 0.85); g.stroke();
-  sketchLine(g, hip[0] - 1.3, hip[1], hip[0] + 1.3, hip[1], o(0.3));   // Becken
-  // hinterer Arm mit Säbel
-  const swing = charge && e.t > 16 ? Math.sin(e.t * 0.3) : 0;
-  const sh = [X(lean * 0.9), y - 9.4];
-  const hb = [X(-1.6 + swing * 1.5), y - 6.5 - swing];
-  sketchPoly(g, [sh, [X(-1.2), y - 8], hb], o(0.25, a * 0.7));
-  sketchLine(g, hb[0], hb[1], hb[0] + f * (1.5 + swing * 2), hb[1] - 4, o(0.32, a * 0.75));
-  sketchLine(g, hb[0] - 0.8, hb[1] - 0.3, hb[0] + 0.8, hb[1] + 0.3, o(0.25, a * 0.75));
-  // Schädel mit Kiefer, klappert
-  const hc = [X(lean * 1.1 + 0.3), y - 12.0];
-  const chat = Math.sin(Game.t * (charge ? 0.8 : 0.2)) > 0.3 ? 0.5 : 0;
-  sketchCircle(g, hc[0], hc[1], 1.75, { w: 0.4, a, passes: 2, rng: r });
-  g.fillStyle = ink(a);
-  for (const ex of [0.15, 1.05]) { g.beginPath(); g.arc(hc[0] + f * ex, hc[1] - 0.2, stun ? 0.25 : 0.42, 0, Math.PI * 2); g.fill(); }
-  g.beginPath(); g.moveTo(hc[0] + f * 0.7, hc[1] + 0.5); g.lineTo(hc[0] + f * 0.9, hc[1] + 0.9); g.lineWidth = 0.2; g.strokeStyle = ink(a); g.stroke();
-  sketchPoly(g, [[hc[0] - f * 0.6, hc[1] + 1.3], [hc[0] - f * 0.3, hc[1] + 1.9 + chat], [hc[0] + f * 1.6, hc[1] + 1.8 + chat], [hc[0] + f * 1.5, hc[1] + 1.2]], o(0.28));
-  g.beginPath(); for (let i = 0; i < 4; i++) { const tx = hc[0] + f * (-0.2 + i * 0.45); g.moveTo(tx, hc[1] + 1.25); g.lineTo(tx, hc[1] + 1.6); }
-  g.lineWidth = 0.15; g.strokeStyle = ink(a * 0.8); g.stroke();
-  // rostiger Helm obendrauf, schief
-  sketchPoly(g, [[hc[0] - f * 2.0, hc[1] - 0.6], [hc[0] - f * 1.4, hc[1] - 2.0], [hc[0] + f * 0.4, hc[1] - 2.5], [hc[0] + f * 1.9, hc[1] - 1.2]], o(0.35));
-  // vorderer Arm mit Rundschild
-  const shX = X(2.8 + lean * 0.6 + (e.block > 0 ? 0.6 : 0)), shY = y - 7.2;
-  sketchPoly(g, [sh, [X(1.6), y - 7.6], [shX, shY]], o(0.25));
-  const R = 2.6;
-  const pts = []; for (let i = 0; i <= 12; i++) { const an = i / 12 * Math.PI * 2; pts.push([shX + Math.cos(an) * R * 0.55, shY + Math.sin(an) * R]); }
-  fillPoly(g, pts);
-  sketchPoly(g, pts, { w: 0.42, a, jit: 0.05, passes: 2, rng: r });
-  sketchCircle(g, shX + f * 0.15, shY, 0.55, { w: 0.25, a, passes: 1, rng: r });
-  sketchLine(g, shX, shY - R * 0.8, shX, shY + R * 0.8, o(0.18, a * 0.5));
-  // Sterne, wenn betäubt; Ausrufezeichen beim Losstürmen
-  if (stun) for (let i = 0; i < 3; i++) { const an = Game.t * 0.15 + i * 2.1; const sx = hc[0] + Math.cos(an) * 2.5, sy = hc[1] - 2.8 + Math.sin(an) * 0.6; g.beginPath(); g.moveTo(sx - 0.5, sy); g.lineTo(sx + 0.5, sy); g.moveTo(sx, sy - 0.5); g.lineTo(sx, sy + 0.5); g.lineWidth = 0.2; g.strokeStyle = ink(0.7); g.stroke(); }
-  if (charge && e.t < 18) { sketchLine(g, hc[0], hc[1] - 6.5, hc[0], hc[1] - 4.3, o(0.35, 0.85)); g.beginPath(); g.arc(hc[0], hc[1] - 3.5, 0.2, 0, Math.PI * 2); g.fillStyle = ink(0.85); g.fill(); }
-  g.restore();
-}
-
-// Bettlaken-Geist mit Wellensaum
-function drawGhost(g, e) {
-  const r = srand(Math.floor(Game.t / 5) * 97 + e.hx);
-  const dead = e.state === 'dead';
-  let a = dead ? Math.max(0, 0.8 - e.deadT / 80) : 0.85 * (0.12 + 0.88 * e.vis);
-  if (e.flash > 0 && (e.flash >> 1) % 2) a *= 0.35;
-  if (a < 0.02) return;
-  const x = e.x, y = e.y, f = e.face;
-  const sc = dead ? 1 + e.deadT * 0.02 : 1;
-  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
-  const pts = [];
-  for (let i = 0; i <= 10; i++) { const an = Math.PI + Math.PI * i / 10; pts.push([x + Math.cos(an) * 4 * sc, y - 1 + Math.sin(an) * 4.5 * sc]); }
-  pts.push([x + 4.2 * sc, y + 4.5 * sc]);
-  for (let i = 0; i <= 8; i++) { const t = i / 8, wv = Math.sin(Game.t * 0.2 + t * 9) * 0.8; pts.push([x + (4.2 - t * 8.4) * sc - f * t * 0.8, y + (4.5 + (i % 2 ? -1 : 0.4) + wv * 0.4) * sc]); }
-  pts.push(pts[0]);
-  g.globalAlpha = a; fillPoly(g, pts); g.globalAlpha = 1;
-  sketchPoly(g, pts, { w: 0.38, a, jit: 0.08, passes: 2, rng: r });
-  // Ärmchen
-  const wav = Math.sin(Game.t * 0.12) * 0.8;
-  sketchPoly(g, [[x + f * 3.6, y + 0.5], [x + f * 5.6, y - 0.8 + wav], [x + f * 6.2, y - 1.6 + wav]], { w: 0.3, a, jit: 0.05, passes: 1, rng: r });
-  sketchPoly(g, [[x - f * 3.6, y + 1], [x - f * 5.2, y + 0.6 - wav]], { w: 0.3, a: a * 0.7, jit: 0.05, passes: 1, rng: r });
-  // große Augenlöcher und ein O-Mund
-  g.fillStyle = ink(a);
-  for (const ex of [-0.4, 1.6]) { g.beginPath(); g.ellipse(x + f * ex, y - 1.8, 0.6, 0.9, 0, 0, Math.PI * 2); g.fill(); }
-  sketchCircle(g, x + f * 0.7, y + 1.1, e.flee > 0 ? 0.9 : 0.55, { w: 0.3, a, passes: 1, rng: r });
-  g.restore();
-}
+// Zeichnen: siehe gegner-bild.js
 
 // ---------- Weitere Gegner ab Level 9 ----------
 // Jede Art meldet sich in EXTRA an (siehe gegner.js). Geschosse (Pfeile, Sporen) liegen in Shots.
@@ -3178,23 +3083,6 @@ EXTRA.toad = {
   },
   knock(e) { e.vx = P.face * 1.6; e.vy = -1.4; },
   die(e) { FX.burst(e.x, e.y - 3); Sfx.croak(); },
-  draw(g, e) {
-    const r = srand((Game.t / 5 | 0) * 31 + e.hx), a = enemyAlpha(e), f = e.face, x = e.x, y = e.y;
-    const air = e.state === 'hop', puff = e.state === 'puff' ? Math.min(1, e.t / 18) : 0;
-    const w = 4.2 + puff * 0.8, h = air ? 4.2 : 3.4 + puff * 0.9;
-    const body = []; for (let i = 0; i <= 12; i++) { const an = Math.PI + Math.PI * i / 12; body.push([x + Math.cos(an) * w, y - 1 + Math.sin(an) * h]); }
-    body.push([x + w, y - 0.4], [x - w, y - 0.4]);
-    fillPoly(g, body); sketchPoly(g, body, pen(r, 0.45, a));
-    // Kehlsack
-    if (puff > 0) sketchCircle(g, x + f * 2.6, y - 1.6, 0.8 + puff * 1.6, pen(r, 0.35, a));
-    // Glubschaugen
-    for (const s of [-1, 1]) { sketchCircle(g, x + f * 1.4 + s * 1.3, y - h - 0.4, 1.1, pen(r, 0.35, a)); eyeDot(g, x + f * 1.8 + s * 1.3, y - h - 0.4, 0.45, a); }
-    // Warzen
-    for (let k = 0; k < 4; k++) eyeDot(g, x - 2.5 + k * 1.5, y - 2.4 + (k % 2) * 0.8, 0.22, a * 0.7);
-    // Beine
-    if (air) { sketchLine(g, x - f * 3, y - 1, x - f * 6, y + 1.5, pen(r, 0.4, a)); sketchLine(g, x + f * 2, y - 1, x + f * 4, y + 1, pen(r, 0.4, a)); }
-    else { sketchPoly(g, [[x - f * 3.5, y - 1.5], [x - f * 5, y - 0.2], [x - f * 3, y]], pen(r, 0.4, a)); }
-  }
 };
 
 // ---------- Ork-Bogenschütze (Orkfeste): zielt, zeigt den Pfeil, schießt im Bogen ----------
@@ -3216,31 +3104,6 @@ EXTRA.archer = {
   },
   knock(e) { e.vx = P.face * 1.4; e.state = 'idle'; e.cd = 60; },
   die(e) { FX.burst(e.x, e.y - 7); Sfx.orcDie(); },
-  draw(g, e) {
-    const r = srand((Game.t / 5 | 0) * 37 + e.hx), a = enemyAlpha(e), f = e.face, x = e.x, y = e.y;
-    const draw = e.state === 'aim' ? Math.min(1, e.t / 30) : 0;
-    // Beine
-    sketchLine(g, x - 1.5, y - 5, x - 2.2, y, pen(r, 0.5, a)); sketchLine(g, x + 1.5, y - 5, x + 2, y, pen(r, 0.5, a));
-    // Körper (geduckt, breit)
-    const body = [[x - 3.5, y - 5], [x - 3.8, y - 10], [x - 1, y - 12], [x + 2.5, y - 11], [x + 3.5, y - 6], [x + 2, y - 5]];
-    fillPoly(g, body); sketchPoly(g, [...body, body[0]], pen(r, 0.45, a));
-    for (let k = 0; k < 3; k++) sketchLine(g, x - 2.5 + k * 1.6, y - 10, x - 3 + k * 1.6, y - 7, pen(r, 0.25, a * 0.6));
-    // Kopf mit Hauern und Spitzohren
-    const hx = x + f * 1.2, hy = y - 13.5;
-    sketchCircle(g, hx, hy, 2.4, pen(r, 0.45, a));
-    sketchPoly(g, [[hx - f * 1.8, hy - 1], [hx - f * 4, hy - 2.6], [hx - f * 2.2, hy + 0.2]], pen(r, 0.35, a));
-    eyeDot(g, hx + f * 1, hy - 0.5, 0.45, a);
-    sketchLine(g, hx + f * 0.2, hy - 1.3, hx + f * 1.8, hy - 0.8, pen(r, 0.35, a));
-    sketchLine(g, hx + f * 1.4, hy + 1.6, hx + f * 1.7, hy + 0.6, pen(r, 0.3, a));
-    // Bogen und Pfeil
-    const bx = x + f * 4, by = y - 10;
-    const arc = []; for (let i = 0; i <= 8; i++) { const an = -1.2 + 2.4 * i / 8; arc.push([bx + Math.cos(an) * 4.2 * f, by + Math.sin(an) * 4.2]); }
-    sketchPoly(g, arc, pen(r, 0.5, a));
-    const sx = bx - f * (draw * 3);
-    sketchPoly(g, [[bx + Math.cos(1.2) * 4.2 * f, by - Math.sin(1.2) * 4.2], [sx, by], [bx + Math.cos(1.2) * 4.2 * f, by + Math.sin(1.2) * 4.2]], pen(r, 0.25, a));
-    if (draw > 0) { sketchLine(g, sx, by, sx + f * 7, by, pen(r, 0.35, a)); sketchPoly(g, [[sx + f * 7, by - 0.8], [sx + f * 8.4, by], [sx + f * 7, by + 0.8]], pen(r, 0.3, a)); }
-    sketchLine(g, x + f * 1, y - 10, bx - f * 0.5, by, pen(r, 0.4, a));
-  }
 };
 
 // ---------- Sporenpilz (Pilzwald): steht still, bläht sich, stößt eine Giftwolke aus ----------
@@ -3256,17 +3119,6 @@ EXTRA.spore = {
     }
   },
   die(e) { FX.burst(e.x, e.y - 4); Sfx.puff(); },
-  draw(g, e) {
-    const r = srand((Game.t / 5 | 0) * 41 + e.hx), a = enemyAlpha(e), x = e.x, y = e.y;
-    const sw = e.state === 'swell' ? Math.min(1, e.t / 26) : 0, wob = e.state === 'swell' ? Math.sin(e.t * 1.3) * 0.4 : 0;
-    sketchPoly(g, [[x - 1.6, y], [x - 1.2, y - 5], [x + 1.2, y - 5], [x + 1.6, y]], pen(r, 0.45, a));
-    const cap = []; const cw = 4.5 + sw * 1.4, ch = 3.4 + sw * 1.5;
-    for (let i = 0; i <= 12; i++) { const an = Math.PI + Math.PI * i / 12; cap.push([x + wob + Math.cos(an) * cw, y - 5 + Math.sin(an) * ch]); }
-    fillPoly(g, cap); sketchPoly(g, [...cap, cap[0]], pen(r, 0.45, a));
-    for (let k = 0; k < 4; k++) sketchCircle(g, x - 2.6 + k * 1.7 + wob, y - 6.5 - (k % 2) * 1.2, 0.5 + sw * 0.2, pen(r, 0.3, a * 0.8));
-    // müde Augen
-    sketchLine(g, x - 1.2, y - 3.6, x - 0.4, y - 3.5, pen(r, 0.3, a)); sketchLine(g, x + 0.4, y - 3.5, x + 1.2, y - 3.6, pen(r, 0.3, a));
-  }
 };
 
 // ---------- Rollkäfer (Uhrwerkturm): läuft, rollt sich ein und schießt auf den Ritter zu; nur ausgerollt verwundbar ----------
@@ -3292,25 +3144,6 @@ EXTRA.beetle = {
   },
   knock(e) { e.vx = P.face * 1.2; e.vy = -1; },
   die(e) { FX.burst(e.x, e.y - 3); Sfx.batDie(); },
-  draw(g, e) {
-    const r = srand((Game.t / 5 | 0) * 43 + e.hx), a = enemyAlpha(e), f = e.face, x = e.x, y = e.y;
-    if (e.state === 'roll' || (e.state === 'curl' && e.t > 12)) {
-      sketchCircle(g, x, y - 3.5, 3.5, { ...pen(r, 0.5, a), passes: 2 });
-      for (let k = 0; k < 3; k++) { const an = e.roll + k * 2.1; sketchLine(g, x, y - 3.5, x + Math.cos(an) * 3.3, y - 3.5 + Math.sin(an) * 3.3, pen(r, 0.3, a)); }
-      if (e.state === 'roll') for (let k = 0; k < 3; k++) sketchLine(g, x - f * (5 + k * 2), y - 1.5 - k, x - f * (7 + k * 2), y - 1.5 - k, pen(r, 0.25, a * 0.5));
-      return;
-    }
-    const shell = []; for (let i = 0; i <= 10; i++) { const an = Math.PI + Math.PI * i / 10; shell.push([x + Math.cos(an) * 4.6, y - 1.2 + Math.sin(an) * 3.8]); }
-    fillPoly(g, shell); sketchPoly(g, [...shell, shell[0]], pen(r, 0.45, a));
-    sketchLine(g, x, y - 5, x, y - 1.2, pen(r, 0.3, a));
-    // Zahnrad-Muster auf dem Panzer
-    sketchCircle(g, x - 2, y - 3, 0.9, pen(r, 0.25, a * 0.7)); sketchCircle(g, x + 2, y - 3, 0.9, pen(r, 0.25, a * 0.7));
-    // Kopf, Fühler, Beine
-    sketchCircle(g, x + f * 5, y - 2, 1.3, pen(r, 0.4, a)); eyeDot(g, x + f * 5.5, y - 2.3, 0.35, a);
-    sketchLine(g, x + f * 5.6, y - 3.2, x + f * 7.5, y - 5.5, pen(r, 0.25, a));
-    for (let k = 0; k < 3; k++) { const ph = Math.sin(Game.t * 0.4 + k * 2) * (e.state === 'walk' ? 0.8 : 0); sketchLine(g, x - 2.5 + k * 2.5, y - 1, x - 3 + k * 2.5 + ph, y, pen(r, 0.3, a)); }
-    if (e.state === 'dizzy') for (let k = 0; k < 3; k++) { const an = Game.t * 0.15 + k * 2.1; sketchCircle(g, x + Math.cos(an) * 4, y - 8 + Math.sin(an) * 1.2, 0.5, pen(r, 0.3, a)); }
-  }
 };
 
 // ---------- Harpyie (Sturmküste): schwebt, kreischt und stürzt im Bogen herab ----------
@@ -3338,23 +3171,6 @@ EXTRA.harpy = {
   },
   knock(e) { e.state = 'back'; e.t = 0; e.x += P.face * 6; },
   die(e) { FX.burst(e.x, e.y); Sfx.batDie(); },
-  draw(g, e) {
-    const r = srand((Game.t / 5 | 0) * 47 + e.hx), a = enemyAlpha(e), f = e.face, x = e.x, y = e.y;
-    const flap = e.state === 'dive' ? -0.6 : Math.sin(e.t * (e.state === 'shriek' ? 0.6 : 0.3));
-    for (const s of [-1, 1]) {
-      const wy = y - 2 - flap * 4;
-      sketchPoly(g, [[x + s * 1.5, y - 1], [x + s * 6, wy - 1], [x + s * 9, wy + 1.5], [x + s * 6.5, wy + 2], [x + s * 7, wy + 3.5], [x + s * 4.5, y + 0.5]], pen(r, 0.4, a));
-    }
-    const body = [[x - 2, y - 2], [x + 2, y - 2], [x + 2.2, y + 2], [x, y + 3.5], [x - 2.2, y + 2]];
-    fillPoly(g, body); sketchPoly(g, [...body, body[0]], pen(r, 0.45, a));
-    // Kopf mit Hakenschnabel und wildem Haar
-    sketchCircle(g, x + f * 0.8, y - 3.8, 1.8, pen(r, 0.4, a));
-    sketchPoly(g, [[x + f * 2.4, y - 4.2], [x + f * 4, y - 3.4], [x + f * 2.6, y - 2.8]], pen(r, 0.35, a));
-    for (let k = 0; k < 3; k++) sketchLine(g, x - f * 0.4, y - 5.2, x - f * (2 + k), y - 6.5 + k, pen(r, 0.3, a));
-    eyeDot(g, x + f * 1.4, y - 4.2, 0.4, a);
-    // Krallen
-    sketchLine(g, x - 1, y + 3, x - 1.4, y + 5, pen(r, 0.3, a)); sketchLine(g, x + 1, y + 3, x + 1.4, y + 5, pen(r, 0.3, a));
-  }
 };
 
 // ---------- Grubenwurm (Kristallmine): wartet unter einem Erdhügel, bricht hervor, beißt, taucht ab ----------
@@ -3370,24 +3186,6 @@ EXTRA.worm = {
   hit(e) { if (e.out < 0.35) return false; },
   knock(e) { e.state = 'idle'; e.cd = 90; },
   die(e) { FX.burst(e.x, e.y - 8); Sfx.batDie(); },
-  draw(g, e) {
-    const r = srand((Game.t / 5 | 0) * 53 + e.hx), a = enemyAlpha(e), f = e.face, x = e.x, y = e.y;
-    // Erdhügel
-    const sh = e.state === 'rumble' ? Math.sin(e.t * 1.5) * 0.6 : 0;
-    sketchPoly(g, [[x - 5 + sh, y], [x - 2.5 + sh, y - 2], [x + 2.5 + sh, y - 2.3], [x + 5 + sh, y]], pen(r, 0.45, a));
-    for (let k = 0; k < 3; k++) eyeDot(g, x - 3 + k * 3 + sh, y - 0.8, 0.25, a * 0.6);
-    if (e.out < 0.05) return;
-    const L = e.out * 15, wave = Math.sin(e.t * 0.25) * 1.5 * e.out;
-    const seg = 6, pts = [];
-    for (let i = 0; i <= seg; i++) { const k = i / seg; pts.push([x + Math.sin(k * 3 + e.t * 0.2) * wave * k + f * k * k * 2, y - 1 - L * k]); }
-    for (let i = 0; i < seg; i++) sketchCircle(g, pts[i][0], pts[i][1], 2.6 - i * 0.12, pen(r, 0.4, a));
-    const h = pts[seg];
-    sketchCircle(g, h[0], h[1], 2.6, pen(r, 0.45, a));
-    // Maul mit Zähnen
-    const open = e.state === 'up' ? 0.5 + Math.sin(e.t * 0.5) * 0.5 : 0;
-    sketchPoly(g, [[h[0] + f * 1, h[1] - 1.5 - open], [h[0] + f * 3.4, h[1]], [h[0] + f * 1, h[1] + 1.5 + open]], pen(r, 0.35, a));
-    eyeDot(g, h[0] - f * 0.5, h[1] - 1.2, 0.4, a);
-  }
 };
 
 // ---------- Geschosse ----------
@@ -3424,6 +3222,417 @@ function drawShots(g) {
     }
   }
 }
+
+// ---------- Aussehen der Gegner (Buntstift-Look) ----------
+// Die Gegner werden 25 % größer gezeichnet, als ihr Trefferfeld ist (wie der Ritter).
+const GEG_SCALE = 1.25;
+const BODEN_GEGNER = { guard: 5, toad: 5, archer: 5, spore: 5, beetle: 5.5, worm: 0 };
+const FARBE = {
+  bat: '96,70,108', batWing: '128,92,130', batInner: '220,150,160',
+  spider: '52,44,58', spiderMark: '200,40,40',
+  bone: '238,228,204', rust: '160,92,48', iron: '120,122,132', wood: '146,102,58',
+  ghost: '190,215,255',
+  toad: '104,150,64', toadBelly: '226,206,120', toadEye: '236,200,60',
+  orc: '112,150,72', leather: '128,88,52',
+  cap: '206,64,56', stem: '236,222,190', spore: '170,110,210',
+  shell: '52,112,132', brass: '196,150,60',
+  feather: '142,100,70', face: '232,200,170', hair: '60,46,52', beak: '226,180,60',
+  worm: '196,124,118', dirt: '128,96,66',
+  redEye: '235,50,35'
+};
+
+function drawEnemies(g) {
+  for (const e of Enemies) {
+    if (e.state === 'dead' && e.deadT > (e.type === 'guard' ? 240 : 120)) continue;
+    const boden = BODEN_GEGNER[e.type];
+    if (boden && e.state !== 'dead' && !(e.type === 'toad' && e.state === 'hop')) bodenschatten(g, e.x, e.y, boden);
+    g.save();
+    if (!(e.type === 'guard' && e.state === 'dead')) { g.translate(e.x, e.y); g.scale(GEG_SCALE, GEG_SCALE); g.translate(-e.x, -e.y); }
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    if (EXTRA[e.type]) EXTRA[e.type].draw(g, e);
+    else if (e.type === 'bat') drawBat(g, e);
+    else if (e.type === 'spider') drawSpider(g, e);
+    else if (e.type === 'guard') drawGuard(g, e);
+    else drawGhost(g, e);
+    g.restore();
+  }
+}
+
+// Knochen: dunkler Rand, helle Mitte, knubbelige Enden
+function knochen(g, x0, y0, x1, y1, w, a, r) {
+  g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.lineWidth = w + 0.45; g.strokeStyle = `rgba(${DUNKEL},${0.8 * a})`; g.stroke();
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.lineWidth = w; g.strokeStyle = `rgba(${FARBE.bone},${a})`; g.stroke();
+  for (const [x, y] of [[x0, y0], [x1, y1]]) { g.beginPath(); g.arc(x, y, w * 0.62, 0, Math.PI * 2); g.fillStyle = `rgba(${FARBE.bone},${a})`; g.fill(); g.lineWidth = 0.2; g.strokeStyle = `rgba(${DUNKEL},${0.7 * a})`; g.stroke(); }
+}
+
+// ---------- Fledermaus ----------
+function drawBat(g, e) {
+  const r = srand(Math.floor(Game.t / 5) * 59 + e.hx);
+  const shake = e.state === 'windup' ? (Math.random() - 0.5) * 0.8 : 0;
+  const x = e.x + shake, y = e.y, f = e.face;
+  const hang = e.state === 'hang', dead = e.state === 'dead';
+  g.globalAlpha = dead ? Math.max(0, 0.95 - e.deadT / 140) : (e.flash > 0 && (e.flash >> 1) % 2 ? 0.35 : 1);
+  if (hang) {
+    linie(g, x - 0.6, y - 3, x - 0.4, y - 1.6, 0.3, 0.9, r); linie(g, x + 0.6, y - 3, x + 0.4, y - 1.6, 0.3, 0.9, r);
+    const body = kurve([[x - 1.6, y - 1.5], [x - 2.3, y + 1.2], [x - 1.2, y + 3.4], [x, y + 3.9], [x + 1.2, y + 3.4], [x + 2.3, y + 1.2], [x + 1.6, y - 1.5]], true);
+    flaeche(g, body, FARBE.batWing, 0.75, 0.45);
+    schraffur(g, body, 0.7, 1, r, DUNKEL, 0.3);
+    umriss(g, body, 0.4, 0.9, r);
+    for (const s of [-1, 1]) { const ear = [[x + s * 0.4, y + 3.6], [x + s * 1.4, y + 5], [x + s * 1.3, y + 3.3]]; flaeche(g, ear, FARBE.bat, 0.8, 0); umriss(g, ear, 0.25, 0.9, r, null, 1); }
+    linie(g, x - 1, y + 2.6, x - 0.3, y + 2.5, 0.22, 0.9, r); linie(g, x + 0.3, y + 2.5, x + 1, y + 2.6, 0.22, 0.9, r);
+    return;
+  }
+  const flap = dead ? 0.2 : e.state === 'dive' ? -0.6 : Math.sin(e.t * 0.55);
+  for (const side of [-1, 1]) {
+    const sh = [x + side * 1.2, y - 0.5], mid = [x + side * 3.8, y - 2.4 - flap * 2.2], tip = [x + side * 7, y - 1.4 - flap * 3.6];
+    const f1 = [x + side * 5.6, y + 1.1 - flap * 1.6], f2 = [x + side * 3.4, y + 1.6 - flap * 0.8];
+    const wing = [sh, mid, tip, [x + side * 6.2, y + 0.4 - flap * 2.2], f1, [x + side * 4.4, y + 0.9 - flap * 1.1], f2, [x + side * 2.2, y + 1.3], [x + side * 1.2, y + 1]];
+    flaeche(g, wing, FARBE.batWing, 0.62, 0.3);
+    umriss(g, [sh, mid, tip], 0.42, 0.95, r);
+    umriss(g, wing.slice(2), 0.3, 0.85, r, null, 1);
+    linie(g, mid[0], mid[1], f1[0], f1[1], 0.2, 0.6, r); linie(g, mid[0], mid[1], f2[0], f2[1], 0.2, 0.6, r);
+  }
+  const body = kurve([[x, y - 1.6], [x + 1.9, y - 0.6], [x + 2, y + 1.4], [x, y + 2.8], [x - 2, y + 1.4], [x - 1.9, y - 0.6]], true);
+  flaeche(g, body, FARBE.bat, 0.8, 0.45);
+  fell(g, body, 0.6, 1, 0.55, r, null, 2);
+  umriss(g, body, 0.38, 0.9, r);
+  for (const s of [-1, 1]) {
+    const ear = [[x + s * 0.5, y - 1.2], [x + s * 1.5, y - 3.2], [x + s * 1.6, y - 0.9]];
+    flaeche(g, ear, FARBE.batInner, 0.7, 0); umriss(g, ear, 0.3, 0.9, r, null, 1);
+  }
+  if (dead) {
+    for (const s of [-1, 1]) { linie(g, x + s * 0.7 - 0.3, y, x + s * 0.7 + 0.3, y + 0.6, 0.2, 0.9, r); linie(g, x + s * 0.7 - 0.3, y + 0.6, x + s * 0.7 + 0.3, y, 0.2, 0.9, r); }
+  } else {
+    for (const s of [-1, 1]) { const ex = x + s * 0.7 + f * 0.25; leuchten(g, ex, y + 0.3, 1.1, FARBE.redEye, 0.55); punkt(g, ex, y + 0.3, 0.28, '255,230,200'); }
+    zahn(g, [x - 0.5 + f * 0.2, y + 1.3], [x - 0.3 + f * 0.2, y + 2], [x - 0.1 + f * 0.2, y + 1.3], r);
+    zahn(g, [x + 0.1 + f * 0.2, y + 1.3], [x + 0.3 + f * 0.2, y + 2], [x + 0.5 + f * 0.2, y + 1.3], r);
+  }
+  if (e.state === 'windup') { linie(g, x, y - 6.5, x, y - 4.6, 0.4, 0.9, r, FARBE.redEye); punkt(g, x, y - 3.8, 0.25, FARBE.redEye); }
+}
+
+// ---------- Spinne ----------
+function drawSpider(g, e) {
+  const r = srand(Math.floor(Game.t / 5) * 71 + e.ax);
+  const dead = e.state === 'dead';
+  g.globalAlpha = dead ? Math.max(0, 0.95 - e.deadT / 120) : (e.flash > 0 && (e.flash >> 1) % 2 ? 0.35 : 1);
+  const x = e.x, y = e.y;
+  if (!dead) linie(g, e.ax, e.ay, x, y - 2, 0.18, 0.55, r);
+  const kick = e.state === 'drop' || e.state === 'climb' ? Math.sin(Game.t * 0.6) : Math.sin(Game.t * 0.15) * 0.4;
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+    const k = (i % 2 ? kick : -kick) * 0.5, by = y - 0.6 + i * 0.7;
+    const knee = [x + s * (3 + k * 0.3), by - 2 + i * 0.4 + k], foot = [x + s * (4.4 + i * 0.25), by + 1.2 + i * 0.5];
+    g.beginPath(); g.moveTo(x + s * 1.1, by); g.lineTo(...knee); g.lineTo(...foot);
+    g.lineWidth = 0.55; g.strokeStyle = `rgba(${FARBE.spider},0.95)`; g.stroke();
+    punkt(g, knee[0], knee[1], 0.3, FARBE.spider);
+  }
+  // Hinterleib mit roter Sanduhr
+  const abd = kurve([[x, y - 2.8], [x + 2, y - 1.6], [x + 1.8, y + 0.4], [x, y + 1], [x - 1.8, y + 0.4], [x - 2, y - 1.6]], true);
+  flaeche(g, abd, FARBE.spider, 0.9, 0.3);
+  glanz(g, x - 0.7, y - 1.8, 1.1, 0.35);
+  pfad(g, [[x - 0.6, y - 2], [x + 0.6, y - 2], [x, y - 1], [x + 0.6, y], [x - 0.6, y], [x, y - 1]]); g.fillStyle = `rgba(${FARBE.spiderMark},0.9)`; g.fill();
+  umriss(g, abd, 0.35, 0.9, r);
+  // Kopf mit acht Augen
+  const hd = kurve([[x, y + 0.6], [x + 1.2, y + 1.3], [x + 1, y + 2.4], [x, y + 2.8], [x - 1, y + 2.4], [x - 1.2, y + 1.3]], true);
+  flaeche(g, hd, FARBE.spider, 0.9, 0.2); umriss(g, hd, 0.3, 0.9, r);
+  if (dead) { linie(g, x - 0.7, y + 1.3, x - 0.2, y + 1.8, 0.18, 0.9, r); linie(g, x + 0.2, y + 1.3, x + 0.7, y + 1.8, 0.18, 0.9, r); }
+  else {
+    leuchten(g, x, y + 1.6, 1.6, FARBE.redEye, 0.35);
+    for (const [ex, ey, s] of [[-0.5, 1.6, 0.24], [0.5, 1.6, 0.24], [-0.2, 1.15, 0.16], [0.2, 1.15, 0.16], [-0.85, 1.25, 0.13], [0.85, 1.25, 0.13], [-0.25, 2.0, 0.12], [0.25, 2.0, 0.12]]) punkt(g, x + ex, y + ey, s, FARBE.redEye);
+    zahn(g, [x - 0.45, y + 2.5], [x - 0.25, y + 3.3], [x - 0.05, y + 2.5], r); zahn(g, [x + 0.05, y + 2.5], [x + 0.25, y + 3.3], [x + 0.45, y + 2.5], r);
+  }
+}
+
+// ---------- Skelett-Wache mit Rundschild und rostigem Säbel ----------
+function drawGuard(g, e) {
+  const r = srand(Math.floor(Game.t / 5) * 83 + e.hx);
+  const f = e.face;
+  if (e.state === 'dead') {
+    g.globalAlpha = e.deadT > 180 ? Math.max(0, 0.95 - (e.deadT - 180) / 60) : 1;
+    for (const b of e.bones) {
+      const ca = Math.cos(b.a), sa = Math.sin(b.a);
+      if (b.k === 'skull') { const sk = kurve([[b.x - 1.6, b.y], [b.x, b.y - 1.7], [b.x + 1.6, b.y], [b.x + 0.8, b.y + 1.4], [b.x - 0.8, b.y + 1.4]], true); flaeche(g, sk, FARBE.bone, 0.9, 0.3); umriss(g, sk, 0.35, 0.9, r); punkt(g, b.x + ca * 0.6, b.y + sa * 0.6 - 0.2, 0.45); }
+      else if (b.k === 'shield') { const sp = kurve(Array.from({ length: 8 }, (_, i) => [b.x + Math.cos(i / 8 * 6.283) * 2.4, b.y + Math.sin(i / 8 * 6.283) * 2.4]), true); flaeche(g, sp, FARBE.wood, 0.75, 0.3); umriss(g, sp, 0.45, 0.9, r, FARBE.iron); }
+      else if (b.k === 'sword') linie(g, b.x - ca * 3.5, b.y - sa * 3.5, b.x + ca * 3.5, b.y + sa * 3.5, 0.5, 0.9, r, FARBE.iron);
+      else { const L = b.k === 'rib' ? 1.6 : 1.4; knochen(g, b.x - ca * L, b.y - sa * L, b.x + ca * L, b.y + sa * L, 0.55, 1, r); }
+    }
+    return;
+  }
+  g.globalAlpha = e.flash > 0 && (e.flash >> 1) % 2 ? 0.35 : 1;
+  const x = e.x, y = e.y, ph = e.ph;
+  const X = dx => x + dx * f;
+  const stun = e.state === 'stun', charge = e.state === 'charge';
+  const lean = charge && e.t > 16 ? 0.9 : stun ? -0.8 : 0;
+  const hip = [X(lean * 0.3), y - 5.2];
+  // Beine (hinten heller)
+  for (const [ph2, al] of [[Math.PI, 0.6], [0, 1]]) {
+    const ss = Math.sin(ph + ph2);
+    const foot = [X(ss * 1.8), y - Math.max(0, Math.cos(ph + ph2)) * 0.8];
+    const knee = [lerp(hip[0], foot[0], 0.5) + f * 0.7, lerp(hip[1], foot[1], 0.5)];
+    knochen(g, hip[0], hip[1], knee[0], knee[1], 0.6, al, r); knochen(g, knee[0], knee[1], foot[0], foot[1] - 0.3, 0.5, al, r);
+    knochen(g, foot[0], foot[1] - 0.3, foot[0] + f * 1.3, foot[1] - 0.2, 0.45, al, r);
+  }
+  // Becken und Wirbelsäule
+  const pelvis = kurve([[hip[0] - 1.6, hip[1] - 0.6], [hip[0], hip[1] - 1.2], [hip[0] + 1.6, hip[1] - 0.6], [hip[0] + 0.8, hip[1] + 0.8], [hip[0] - 0.8, hip[1] + 0.8]], true);
+  flaeche(g, pelvis, FARBE.bone, 0.9, 0.3); umriss(g, pelvis, 0.3, 0.9, r);
+  const neck = [X(lean), y - 10.2];
+  for (let i = 0; i <= 5; i++) { const q = [lerp(hip[0], neck[0], i / 5), lerp(hip[1], neck[1], i / 5)]; punkt(g, q[0], q[1], 0.5, FARBE.bone); g.lineWidth = 0.18; g.strokeStyle = ink(0.7); g.beginPath(); g.arc(q[0], q[1], 0.5, 0, 6.283); g.stroke(); }
+  // Rippen
+  for (let i = 0; i < 3; i++) {
+    const yy = y - 9.3 + i * 1.15, xx = lerp(neck[0], hip[0], 0.15 + i * 0.2), w = 1.7 - i * 0.2;
+    g.beginPath(); g.moveTo(xx - w, yy + 0.4); g.quadraticCurveTo(xx, yy - 0.6, xx + w, yy + 0.4);
+    g.lineWidth = 0.75; g.strokeStyle = `rgba(${DUNKEL},0.8)`; g.stroke(); g.lineWidth = 0.42; g.strokeStyle = `rgba(${FARBE.bone},1)`; g.stroke();
+  }
+  // hinterer Arm mit Säbel
+  const swing = charge && e.t > 16 ? Math.sin(e.t * 0.3) : 0;
+  const sh = [X(lean * 0.9), y - 9.4];
+  const hb = [X(-1.6 + swing * 1.5), y - 6.5 - swing];
+  knochen(g, sh[0], sh[1], X(-1.2), y - 8, 0.45, 0.7, r); knochen(g, X(-1.2), y - 8, hb[0], hb[1], 0.4, 0.7, r);
+  const tipS = [hb[0] + f * (1.6 + swing * 2), hb[1] - 4.4];
+  const blade = [[hb[0], hb[1] - 0.6], [tipS[0] - f * 0.5, tipS[1] + 0.6], tipS, [tipS[0] + f * 0.4, tipS[1] + 1.3], [hb[0] + f * 0.6, hb[1] - 0.4]];
+  flaeche(g, blade, FARBE.iron, 0.7, 0.2); schraffur(g, blade, 0.6, 1, r, FARBE.rust, 0.5); umriss(g, blade, 0.3, 0.9, r, null, 1);
+  linie(g, hb[0] - 0.9, hb[1] - 0.3, hb[0] + 0.9, hb[1] + 0.3, 0.4, 0.9, r, FARBE.rust);
+  // Schädel mit Kiefer
+  const hc = [X(lean * 1.1 + 0.3), y - 12.0];
+  const chat = Math.sin(Game.t * (charge ? 0.8 : 0.2)) > 0.3 ? 0.55 : 0;
+  const skull = kurve([[hc[0] - f * 1.8, hc[1] + 0.4], [hc[0] - f * 1.6, hc[1] - 1.4], [hc[0], hc[1] - 2.1], [hc[0] + f * 1.6, hc[1] - 1.3], [hc[0] + f * 1.9, hc[1] + 0.5], [hc[0] + f * 1.1, hc[1] + 1.3], [hc[0] - f * 0.6, hc[1] + 1.3]], true);
+  flaeche(g, skull, FARBE.bone, 0.95, 0.35);
+  umriss(g, skull, 0.4, 0.95, r);
+  for (const ex of [0.15, 1.15]) {
+    g.beginPath(); g.ellipse(hc[0] + f * ex, hc[1] - 0.2, 0.55, 0.65, 0, 0, 6.283); g.fillStyle = `rgba(${DUNKEL},0.95)`; g.fill();
+    if (!stun) { leuchten(g, hc[0] + f * ex, hc[1] - 0.2, 0.9, FARBE.redEye, 0.6); punkt(g, hc[0] + f * ex, hc[1] - 0.2, 0.16, '255,220,180'); }
+  }
+  pfad(g, [[hc[0] + f * 0.65, hc[1] + 0.4], [hc[0] + f * 0.95, hc[1] + 0.95], [hc[0] + f * 0.45, hc[1] + 0.9]]); g.fillStyle = `rgba(${DUNKEL},0.9)`; g.fill();
+  const jaw = [[hc[0] - f * 0.6, hc[1] + 1.2], [hc[0] - f * 0.3, hc[1] + 2 + chat], [hc[0] + f * 1.6, hc[1] + 1.9 + chat], [hc[0] + f * 1.5, hc[1] + 1.2]];
+  flaeche(g, jaw, FARBE.bone, 0.95, 0.2); umriss(g, [...jaw, jaw[0]], 0.3, 0.9, r, null, 1);
+  g.beginPath(); for (let i = 0; i < 5; i++) { const tx = hc[0] + f * (-0.3 + i * 0.42); g.moveTo(tx, hc[1] + 1.2); g.lineTo(tx, hc[1] + 1.6 + chat * 0.4); }
+  g.lineWidth = 0.15; g.strokeStyle = ink(0.8); g.stroke();
+  // rostiger Helm, schief
+  const helm = kurve([[hc[0] - f * 2.1, hc[1] - 0.5], [hc[0] - f * 1.6, hc[1] - 2.1], [hc[0] + f * 0.3, hc[1] - 2.9], [hc[0] + f * 2.0, hc[1] - 1.3], [hc[0] + f * 0.2, hc[1] - 1.5]], true);
+  flaeche(g, helm, FARBE.rust, 0.75, 0.35); schraffur(g, helm, 0.5, -1, r, DUNKEL, 0.3); umriss(g, helm, 0.35, 0.9, r);
+  // vorderer Arm mit Rundschild
+  const shX = X(2.8 + lean * 0.6 + (e.block > 0 ? 0.6 : 0)), shY = y - 7.2;
+  knochen(g, sh[0], sh[1], X(1.6), y - 7.6, 0.45, 1, r); knochen(g, X(1.6), y - 7.6, shX, shY, 0.4, 1, r);
+  const R = 2.7, shield = [];
+  for (let i = 0; i < 14; i++) { const an = i / 14 * Math.PI * 2; shield.push([shX + Math.cos(an) * R * 0.55, shY + Math.sin(an) * R]); }
+  const sp = kurve(shield, true);
+  flaeche(g, sp, FARBE.wood, 0.8, 0.4);
+  for (let k = -1; k <= 1; k++) linie(g, shX + k * 0.5, shY - R * 0.9, shX + k * 0.5, shY + R * 0.9, 0.18, 0.5, r);
+  umriss(g, sp, 0.55, 0.95, r, FARBE.iron);
+  sketchCircle(g, shX + f * 0.15, shY, 0.6, { w: 0.3, a: 0.9, passes: 1, rng: r }); glanz(g, shX + f * 0.05, shY - 0.2, 0.5, 0.6);
+  if (e.block > 0) for (let k = 0; k < 3; k++) linie(g, shX + f * 1.6, shY - 1 + k, shX + f * 2.8, shY - 1.4 + k * 1.2, 0.25, 0.8, r, FARBE.brass);
+  if (stun) for (let i = 0; i < 3; i++) { const an = Game.t * 0.15 + i * 2.1; const sx = hc[0] + Math.cos(an) * 2.6, sy = hc[1] - 3 + Math.sin(an) * 0.6; linie(g, sx - 0.6, sy, sx + 0.6, sy, 0.25, 0.9, r, FARBE.brass); linie(g, sx, sy - 0.6, sx, sy + 0.6, 0.25, 0.9, r, FARBE.brass); }
+  if (charge && e.t < 18) { linie(g, hc[0], hc[1] - 6.8, hc[0], hc[1] - 4.6, 0.45, 0.95, r, FARBE.redEye); punkt(g, hc[0], hc[1] - 3.7, 0.25, FARBE.redEye); }
+}
+
+// ---------- Geist ----------
+function drawGhost(g, e) {
+  const r = srand(Math.floor(Game.t / 5) * 97 + e.hx);
+  const dead = e.state === 'dead';
+  let a = dead ? Math.max(0, 0.9 - e.deadT / 80) : 0.95 * (0.1 + 0.9 * e.vis);
+  if (e.flash > 0 && (e.flash >> 1) % 2) a *= 0.35;
+  if (a < 0.02) return;
+  const x = e.x, y = e.y, f = e.face, sc = dead ? 1 + e.deadT * 0.02 : 1;
+  g.globalAlpha = a;
+  leuchten(g, x, y, 9 * sc, FARBE.ghost, 0.35);
+  const pts = [];
+  for (let i = 0; i <= 8; i++) { const an = Math.PI + Math.PI * i / 8; pts.push([x + Math.cos(an) * 4 * sc, y - 1 + Math.sin(an) * 4.6 * sc]); }
+  pts.push([x + 4.3 * sc, y + 2 * sc]);
+  for (let i = 0; i <= 8; i++) { const t = i / 8, wv = Math.sin(Game.t * 0.2 + t * 9) * 0.8; pts.push([x + (4.4 - t * 8.8) * sc - f * t * 1, y + (4.6 + (i % 2 ? -1.2 : 0.5) + wv * 0.5) * sc]); }
+  pts.push([x - 4.2 * sc, y + 2 * sc]);
+  const body = kurve(pts, true, 3);
+  pfad(g, body); g.fillStyle = 'rgba(248,251,255,0.85)'; g.fill();
+  const gr = g.createLinearGradient(0, y - 6, 0, y + 5); gr.addColorStop(0, `rgba(${FARBE.ghost},0.15)`); gr.addColorStop(1, `rgba(${FARBE.ghost},0.75)`);
+  pfad(g, body); g.fillStyle = gr; g.fill();
+  glanz(g, x - f * 1.5, y - 3.5, 1.8, 0.7);
+  umriss(g, body, 0.38, 0.85, r, '70,90,140');
+  const wav = Math.sin(Game.t * 0.12) * 0.8;
+  umriss(g, kurve([[x + f * 3.6, y + 0.4], [x + f * 5.4, y - 0.8 + wav], [x + f * 6.4, y - 1.8 + wav]]), 0.4, 0.85, r, '70,90,140', 1);
+  umriss(g, kurve([[x - f * 3.6, y + 1], [x - f * 4.8, y + 0.8 - wav], [x - f * 5.6, y + 0.2 - wav]]), 0.35, 0.6, r, '70,90,140', 1);
+  for (const ex of [-0.4, 1.7]) { g.beginPath(); g.ellipse(x + f * ex, y - 1.8, 0.65, 1.0, 0, 0, 6.283); g.fillStyle = 'rgba(30,36,60,0.95)'; g.fill(); punkt(g, x + f * ex + 0.2, y - 2.2, 0.2, '230,240,255'); }
+  g.beginPath(); g.ellipse(x + f * 0.7, y + 1.1, e.flee > 0 ? 0.8 : 0.5, e.flee > 0 ? 1.1 : 0.6, 0, 0, 6.283); g.fillStyle = 'rgba(30,36,60,0.9)'; g.fill();
+}
+
+// ---------- Kröte ----------
+EXTRA.toad.draw = function (g, e) {
+  const r = srand((Game.t / 5 | 0) * 31 + e.hx), f = e.face, x = e.x, y = e.y;
+  g.globalAlpha = enemyAlpha(e) / 0.85;
+  const air = e.state === 'hop', puff = e.state === 'puff' ? Math.min(1, e.t / 18) : 0;
+  const w = 4.3 + puff * 0.8, h = air ? 4.2 : 3.5 + puff * 0.9;
+  // Hinterbein
+  if (air) { const leg = kurve([[x - f * 2.5, y - 1.5], [x - f * 5, y], [x - f * 6.5, y + 1.6]]); umriss(g, leg, 0.9, 0.95, r, FARBE.toad, 1); umriss(g, leg, 0.3, 0.9, r, null, 1); }
+  else { const leg = [[x - f * 2.6, y - 2.4], [x - f * 4.8, y - 1.6], [x - f * 5, y - 0.2], [x - f * 3, y - 0.1]]; flaeche(g, leg, FARBE.toad, 0.85, 0.3); umriss(g, [...leg, leg[0]], 0.3, 0.9, r); }
+  const body = []; for (let i = 0; i <= 10; i++) { const an = Math.PI + Math.PI * i / 10; body.push([x + Math.cos(an) * w, y - 1 + Math.sin(an) * h]); }
+  body.push([x + w * 0.9, y - 0.3], [x - w * 0.9, y - 0.3]);
+  const bk = kurve(body, true, 3);
+  flaeche(g, bk, FARBE.toad, 0.85, 0.42);
+  const belly = kurve([[x + f * 0.5, y - 0.4], [x + f * 2.5, y - 1.2], [x + f * 4, y - 0.5], [x + f * 2, y - 0.1]], true);
+  flaeche(g, belly, FARBE.toadBelly, 0.85, 0);
+  for (let k = 0; k < 6; k++) { const wx = x - 2.8 + k * 1.1, wy = y - 2.2 - Math.sin(k * 1.7) * 0.9 - (k % 2) * 0.6; punkt(g, wx, wy, 0.35, '70,105,40', 0.85); punkt(g, wx - 0.1, wy - 0.1, 0.12, '200,230,160', 0.8); }
+  umriss(g, bk, 0.42, 0.95, r);
+  if (puff > 0) { const s = 0.8 + puff * 1.8; leuchten(g, x + f * 3, y - 1.4, s * 1.4, '250,210,140', 0.5); g.beginPath(); g.arc(x + f * 3, y - 1.4, s, 0, 6.283); g.fillStyle = 'rgba(245,220,150,0.6)'; g.fill(); sketchCircle(g, x + f * 3, y - 1.4, s, { w: 0.3, a: 0.8, passes: 1, rng: r }); }
+  linie(g, x + f * 1.5, y - 1.6, x + f * 4.3, y - 1.4, 0.3, 0.9, r);
+  for (const s of [-1, 1]) {
+    const ex = x + f * 1.5 + s * 1.3, ey = y - h - 0.2;
+    g.beginPath(); g.arc(ex, ey, 1.2, 0, 6.283); g.fillStyle = `rgba(${FARBE.toadEye},0.95)`; g.fill();
+    sketchCircle(g, ex, ey, 1.2, { w: 0.35, a: 0.9, passes: 1, rng: r });
+    g.beginPath(); g.ellipse(ex + f * 0.25, ey, 0.6, 0.25, 0, 0, 6.283); g.fillStyle = `rgba(${DUNKEL},0.95)`; g.fill();
+    punkt(g, ex - 0.4, ey - 0.4, 0.2, '255,255,240');
+  }
+  if (!air) { const arm = [[x + f * 2.6, y - 1], [x + f * 3.4, y - 0.1], [x + f * 4.2, y - 0.1]]; umriss(g, arm, 0.35, 0.9, r, null, 1); }
+};
+
+// ---------- Ork-Bogenschütze ----------
+EXTRA.archer.draw = function (g, e) {
+  const r = srand((Game.t / 5 | 0) * 37 + e.hx), f = e.face, x = e.x, y = e.y;
+  g.globalAlpha = enemyAlpha(e) / 0.85;
+  const dr = e.state === 'aim' ? Math.min(1, e.t / 30) : 0;
+  for (const [lx, al] of [[-1.5, 0.75], [1.5, 1]]) {
+    const leg = [[x + lx - 1, y - 5], [x + lx * 1.3 - 1, y - 0.6], [x + lx * 1.3 + f * 1.6, y - 0.4], [x + lx * 1.3 + f * 1.6, y], [x + lx * 1.3 - 1.2, y], [x + lx + 1, y - 5]];
+    g.globalAlpha *= al; flaeche(g, leg, FARBE.leather, 0.8, 0.35); umriss(g, [...leg, leg[0]], 0.3, 0.9, r, null, 1); g.globalAlpha /= al;
+  }
+  const body = kurve([[x - 3.5, y - 5], [x - 3.9, y - 9.5], [x - 1.2, y - 12], [x + 2.4, y - 11.2], [x + 3.6, y - 6.4], [x + 2, y - 4.8]], true);
+  flaeche(g, body, FARBE.leather, 0.85, 0.42);
+  schraffur(g, body, 0.9, 1, r, DUNKEL, 0.25);
+  linie(g, x - 3.6, y - 6.3, x + 3.3, y - 6, 0.6, 0.9, r, '80,56,34');
+  punkt(g, x + f * 0.4, y - 6.2, 0.45, FARBE.brass);
+  umriss(g, body, 0.42, 0.95, r);
+  // Köcher
+  const q = [[x - f * 3.2, y - 12.5], [x - f * 1.8, y - 12.8], [x - f * 2.4, y - 6.5], [x - f * 3.6, y - 6.5]];
+  flaeche(g, q, '110,72,40', 0.85, 0.3); umriss(g, [...q, q[0]], 0.3, 0.9, r, null, 1);
+  for (let k = 0; k < 3; k++) linie(g, x - f * (2.9 - k * 0.4), y - 12.6, x - f * (3.3 - k * 0.5), y - 14.3, 0.25, 0.9, r, '220,210,190');
+  // Kopf
+  const hx = x + f * 1.2, hy = y - 13.5;
+  const head = kurve([[hx - f * 2.2, hy + 0.6], [hx - f * 1.8, hy - 1.8], [hx + f * 0.6, hy - 2.6], [hx + f * 2.4, hy - 1], [hx + f * 2.8, hy + 1.2], [hx + f * 1.2, hy + 2.4], [hx - f * 1.2, hy + 2]], true);
+  flaeche(g, head, FARBE.orc, 0.85, 0.4);
+  const ear = [[hx - f * 1.7, hy - 0.8], [hx - f * 4.4, hy - 2.8], [hx - f * 2, hy + 0.6]];
+  flaeche(g, ear, FARBE.orc, 0.85, 0.3); umriss(g, ear, 0.3, 0.9, r, null, 1);
+  umriss(g, head, 0.42, 0.95, r);
+  const hood = kurve([[hx - f * 2.4, hy + 0.4], [hx - f * 2, hy - 2.2], [hx + f * 0.6, hy - 3.1], [hx + f * 2.6, hy - 1.4], [hx + f * 0.8, hy - 1.6]], true);
+  flaeche(g, hood, '96,66,40', 0.85, 0.3); umriss(g, hood, 0.3, 0.9, r, null, 1);
+  leuchten(g, hx + f * 1.2, hy - 0.4, 1, FARBE.toadEye, 0.6); punkt(g, hx + f * 1.3, hy - 0.4, 0.38);
+  linie(g, hx + f * 0.3, hy - 1.3, hx + f * 2, hy - 0.8, 0.35, 0.9, r);
+  zahn(g, [hx + f * 1.3, hy + 1.8], [hx + f * 1.6, hy + 0.6], [hx + f * 1.9, hy + 1.8], r);
+  // Bogen und Pfeil
+  const bx = x + f * 4, by = y - 10;
+  const arc = []; for (let i = 0; i <= 8; i++) { const an = -1.25 + 2.5 * i / 8; arc.push([bx + Math.cos(an) * 4.3 * f, by + Math.sin(an) * 4.3]); }
+  umriss(g, arc, 0.95, 0.95, r, FARBE.wood, 1); umriss(g, arc, 0.3, 0.9, r, null, 1);
+  const top = [bx + Math.cos(1.25) * 4.3 * f, by - Math.sin(1.25) * 4.3], bot = [top[0], by + Math.sin(1.25) * 4.3];
+  const sx = bx - f * (dr * 3.2);
+  linie(g, top[0], top[1], sx, by, 0.18, 0.8, r); linie(g, sx, by, bot[0], bot[1], 0.18, 0.8, r);
+  if (dr > 0) { linie(g, sx, by, sx + f * 7, by, 0.35, 0.95, r, FARBE.wood); const tip = [[sx + f * 7, by - 0.8], [sx + f * 8.6, by], [sx + f * 7, by + 0.8]]; flaeche(g, tip, FARBE.iron, 0.9, 0); umriss(g, tip, 0.25, 0.9, r, null, 1); linie(g, sx - f * 0.2, by, sx + f * 0.8, by - 0.8, 0.25, 0.9, r, FARBE.redEye); }
+  const arm = kurve([[x + f * 1, y - 10.4], [x + f * 2.6, y - 10.6], [bx - f * 0.4, by]]);
+  umriss(g, arm, 1.2, 0.95, r, FARBE.orc, 1); umriss(g, arm, 0.3, 0.9, r, null, 1);
+};
+
+// ---------- Sporenpilz ----------
+EXTRA.spore.draw = function (g, e) {
+  const r = srand((Game.t / 5 | 0) * 41 + e.hx), x = e.x, y = e.y;
+  g.globalAlpha = enemyAlpha(e) / 0.85;
+  const sw = e.state === 'swell' ? Math.min(1, e.t / 26) : 0, wob = e.state === 'swell' ? Math.sin(e.t * 1.3) * 0.4 : 0;
+  if (sw > 0) leuchten(g, x + wob, y - 6, 6 + sw * 4, FARBE.spore, 0.25 + sw * 0.35);
+  const stem = kurve([[x - 1.7, y], [x - 1.3, y - 2.5], [x - 1.2, y - 5], [x + 1.2, y - 5], [x + 1.3, y - 2.5], [x + 1.7, y]], true);
+  flaeche(g, stem, FARBE.stem, 0.85, 0.35); umriss(g, stem, 0.4, 0.9, r);
+  const cw = 4.7 + sw * 1.4, ch = 3.5 + sw * 1.5;
+  const cap = []; for (let i = 0; i <= 10; i++) { const an = Math.PI + Math.PI * i / 10; cap.push([x + wob + Math.cos(an) * cw, y - 5 + Math.sin(an) * ch]); }
+  cap.push([x + wob + cw * 0.7, y - 4.3], [x + wob - cw * 0.7, y - 4.3]);
+  const ck = kurve(cap, true, 3);
+  flaeche(g, ck, FARBE.cap, 0.85, 0.4);
+  glanz(g, x + wob - 1.6, y - 7.2 - sw, 1.6, 0.45);
+  for (let k = 0; k < 5; k++) { const px = x - 3 + k * 1.5 + wob, py = y - 6.4 - Math.sin(k * 1.3 + 0.5) * 1.3 - sw * 0.8; g.beginPath(); g.ellipse(px, py, 0.6 + sw * 0.2, 0.45, 0, 0, 6.283); g.fillStyle = 'rgba(252,248,236,0.95)'; g.fill(); }
+  umriss(g, ck, 0.45, 0.95, r);
+  g.beginPath(); for (let k = 0; k < 6; k++) { g.moveTo(x + wob - cw * 0.6 + k * cw * 0.24, y - 4.4); g.lineTo(x + wob - cw * 0.5 + k * cw * 0.2, y - 5); } g.lineWidth = 0.2; g.strokeStyle = ink(0.5); g.stroke();
+  // müde Augen, im Anschwellen böse
+  if (sw > 0.3) { for (const s of [-1, 1]) { punkt(g, x + s * 0.7, y - 3.4, 0.35, FARBE.spore); linie(g, x + s * 1.3, y - 4.1, x + s * 0.2, y - 3.8, 0.28, 0.9, r); } }
+  else { linie(g, x - 1.2, y - 3.5, x - 0.4, y - 3.4, 0.3, 0.9, r); linie(g, x + 0.4, y - 3.4, x + 1.2, y - 3.5, 0.3, 0.9, r); }
+};
+
+// ---------- Rollkäfer ----------
+EXTRA.beetle.draw = function (g, e) {
+  const r = srand((Game.t / 5 | 0) * 43 + e.hx), f = e.face, x = e.x, y = e.y;
+  g.globalAlpha = enemyAlpha(e) / 0.85;
+  if (e.state === 'roll' || (e.state === 'curl' && e.t > 12)) {
+    const ball = kurve(Array.from({ length: 10 }, (_, i) => [x + Math.cos(i / 10 * 6.283) * 3.6, y - 3.6 + Math.sin(i / 10 * 6.283) * 3.6]), true);
+    flaeche(g, ball, FARBE.shell, 0.85, 0.45);
+    for (let k = 0; k < 3; k++) { const an = e.roll + k * 2.1; linie(g, x, y - 3.6, x + Math.cos(an) * 3.4, y - 3.6 + Math.sin(an) * 3.4, 0.35, 0.8, r, '30,60,74'); }
+    sketchCircle(g, x, y - 3.6, 1, { w: 0.35, a: 0.9, passes: 1, rng: r }); punkt(g, x, y - 3.6, 0.6, FARBE.brass);
+    glanz(g, x - 1.3, y - 5, 1.6, 0.6);
+    umriss(g, ball, 0.5, 0.95, r);
+    if (e.state === 'roll') for (let k = 0; k < 3; k++) linie(g, x - f * (5 + k * 2), y - 1.5 - k, x - f * (7.5 + k * 2), y - 1.5 - k, 0.3, 0.5, r);
+    return;
+  }
+  for (let k = 0; k < 3; k++) { const ph = Math.sin(Game.t * 0.4 + k * 2) * (e.state === 'walk' ? 0.9 : 0); umriss(g, [[x - 2.5 + k * 2.5, y - 1.2], [x - 3.2 + k * 2.5 + ph, y - 0.3], [x - 3 + k * 2.5 + ph, y]], 0.4, 0.95, r, '30,40,46', 1); }
+  const hd = kurve([[x + f * 3.8, y - 3], [x + f * 5.4, y - 3.4], [x + f * 6.4, y - 2], [x + f * 5.6, y - 0.8], [x + f * 4, y - 1]], true);
+  flaeche(g, hd, '40,52,60', 0.9, 0.3); umriss(g, hd, 0.35, 0.9, r);
+  leuchten(g, x + f * 5.6, y - 2.4, 0.9, FARBE.brass, 0.6); punkt(g, x + f * 5.7, y - 2.4, 0.3);
+  umriss(g, kurve([[x + f * 5.6, y - 3.3], [x + f * 6.8, y - 4.8], [x + f * 8, y - 5.4]]), 0.28, 0.9, r, null, 1);
+  umriss(g, kurve([[x + f * 5.2, y - 3.3], [x + f * 5.8, y - 5], [x + f * 6.6, y - 6]]), 0.25, 0.7, r, null, 1);
+  const shell = []; for (let i = 0; i <= 10; i++) { const an = Math.PI + Math.PI * i / 10; shell.push([x + Math.cos(an) * 4.7, y - 1.2 + Math.sin(an) * 3.9]); }
+  const sk = kurve(shell, true, 3);
+  flaeche(g, sk, FARBE.shell, 0.85, 0.42);
+  glanz(g, x - 1.6, y - 3.8, 2, 0.6);
+  linie(g, x, y - 5.1, x, y - 1.2, 0.35, 0.9, r, '30,60,74');
+  for (const s of [-1, 1]) { const cx = x + s * 2.2, cy = y - 2.8; g.beginPath(); g.arc(cx, cy, 1, 0, 6.283); g.fillStyle = `rgba(${FARBE.brass},0.85)`; g.fill(); for (let k = 0; k < 6; k++) { const an = k / 6 * 6.283; linie(g, cx + Math.cos(an) * 1, cy + Math.sin(an) * 1, cx + Math.cos(an) * 1.4, cy + Math.sin(an) * 1.4, 0.3, 0.9, r, '130,96,30'); } punkt(g, cx, cy, 0.3, '110,80,30'); }
+  umriss(g, sk, 0.45, 0.95, r);
+  if (e.state === 'dizzy') for (let k = 0; k < 3; k++) { const an = Game.t * 0.15 + k * 2.1; punkt(g, x + Math.cos(an) * 4, y - 8 + Math.sin(an) * 1.2, 0.5, FARBE.brass); }
+};
+
+// ---------- Harpyie ----------
+EXTRA.harpy.draw = function (g, e) {
+  const r = srand((Game.t / 5 | 0) * 47 + e.hx), f = e.face, x = e.x, y = e.y;
+  g.globalAlpha = enemyAlpha(e) / 0.85;
+  const flap = e.state === 'dive' ? -0.6 : Math.sin(e.t * (e.state === 'shriek' ? 0.6 : 0.3));
+  for (const s of [-1, 1]) {
+    const wy = y - 2 - flap * 4;
+    const wing = [[x + s * 1.5, y - 1.4], [x + s * 5, wy - 1.6], [x + s * 9.4, wy + 0.8]];
+    for (let k = 0; k < 4; k++) wing.push([x + s * (8.6 - k * 1.6), wy + 2.4 + k * 0.7 + (k % 2) * 0.6], [x + s * (8 - k * 1.6), wy + 1.6 + k * 0.6]);
+    wing.push([x + s * 1.6, y + 0.8]);
+    flaeche(g, wing, FARBE.feather, 0.8, 0.35);
+    schraffur(g, wing, 0.8, s, r, DUNKEL, 0.3);
+    umriss(g, wing, 0.38, 0.95, r);
+  }
+  const body = kurve([[x - 2, y - 2.2], [x + 2, y - 2.2], [x + 2.4, y + 1.6], [x, y + 3.8], [x - 2.4, y + 1.6]], true);
+  flaeche(g, body, FARBE.feather, 0.8, 0.4); fell(g, body, 0.7, 1, 0.5, r, null, 2); umriss(g, body, 0.42, 0.95, r);
+  for (const s of [-1, 1]) { umriss(g, [[x + s, y + 3.2], [x + s * 1.4, y + 5], [x + s * 2, y + 5.4]], 0.4, 0.95, r, FARBE.beak, 1); }
+  // Kopf: helles Gesicht, wilde Haare, Hakenschnabel
+  const hx = x + f * 0.8, hy = y - 3.9;
+  for (let k = 0; k < 5; k++) umriss(g, kurve([[hx - f * 0.4, hy - 1.2], [hx - f * (2 + k * 0.6), hy - 2.5 + k * 0.6], [hx - f * (3 + k * 0.9), hy - 1.6 + k * 1.1 + Math.sin(Game.t * 0.2 + k) * 0.4]]), 0.45, 0.9, r, FARBE.hair, 1);
+  const head = kurve(Array.from({ length: 8 }, (_, i) => [hx + Math.cos(i / 8 * 6.283) * 1.9, hy + Math.sin(i / 8 * 6.283) * 1.9]), true);
+  flaeche(g, head, FARBE.face, 0.85, 0.3); umriss(g, head, 0.4, 0.95, r);
+  const beak = [[hx + f * 1.5, hy - 0.6], [hx + f * 4.2, hy + 0.2], [hx + f * 3.2, hy + 0.6], [hx + f * 1.6, hy + 0.7]];
+  flaeche(g, beak, FARBE.beak, 0.9, 0.25); umriss(g, [...beak, beak[0]], 0.3, 0.9, r, null, 1);
+  leuchten(g, hx + f * 0.8, hy - 0.5, 0.9, FARBE.redEye, 0.55); punkt(g, hx + f * 0.9, hy - 0.5, 0.35);
+  linie(g, hx - f * 0.1, hy - 1.4, hx + f * 1.5, hy - 1, 0.35, 0.9, r);
+  if (e.state === 'shriek') for (let k = 0; k < 3; k++) umriss(g, kurve([[hx + f * (5 + k * 1.6), hy - 2 - k * 0.6], [hx + f * (5.8 + k * 1.6), hy + 0.2], [hx + f * (5 + k * 1.6), hy + 2.4 + k * 0.6]]), 0.3, 0.7 - k * 0.15, r, null, 1);
+};
+
+// ---------- Grubenwurm ----------
+EXTRA.worm.draw = function (g, e) {
+  const r = srand((Game.t / 5 | 0) * 53 + e.hx), f = e.face, x = e.x, y = e.y;
+  g.globalAlpha = enemyAlpha(e) / 0.85;
+  const sh = e.state === 'rumble' ? Math.sin(e.t * 1.5) * 0.6 : 0;
+  const mound = kurve([[x - 5.5 + sh, y], [x - 3 + sh, y - 1.9], [x + sh * 0.5, y - 2.5], [x + 3 + sh, y - 1.9], [x + 5.5 + sh, y]]);
+  flaeche(g, [...mound, [x + 5.5, y + 0.2], [x - 5.5, y + 0.2]], FARBE.dirt, 0.8, 0.35);
+  umriss(g, mound, 0.45, 0.95, r);
+  for (let k = 0; k < 4; k++) punkt(g, x - 3.4 + k * 2.2 + sh, y - 0.8 - (k % 2) * 0.5, 0.35, '90,66,44', 0.9);
+  if (e.out < 0.05) return;
+  const L = e.out * 15, wave = Math.sin(e.t * 0.25) * 1.5 * e.out, seg = 6, pts = [];
+  for (let i = 0; i <= seg; i++) { const k = i / seg; pts.push([x + Math.sin(k * 3 + e.t * 0.2) * wave * k + f * k * k * 2, y - 1 - L * k]); }
+  for (let i = 0; i < seg; i++) {
+    const R = 2.7 - i * 0.12, c = pts[i];
+    const s = kurve(Array.from({ length: 8 }, (_, j) => [c[0] + Math.cos(j / 8 * 6.283) * R, c[1] + Math.sin(j / 8 * 6.283) * R * 0.85]), true);
+    flaeche(g, s, FARBE.worm, 0.85, 0.4); umriss(g, s, 0.35, 0.9, r);
+    linie(g, c[0] - R * 0.8, c[1] + 0.3, c[0] + R * 0.8, c[1] + 0.3, 0.2, 0.5, r);
+  }
+  const h = pts[seg], open = e.state === 'up' ? 0.5 + Math.sin(e.t * 0.5) * 0.5 : 0;
+  const head = kurve(Array.from({ length: 10 }, (_, j) => [h[0] + Math.cos(j / 10 * 6.283) * 2.8, h[1] + Math.sin(j / 10 * 6.283) * 2.6]), true);
+  flaeche(g, head, FARBE.worm, 0.9, 0.35); glanz(g, h[0] - f * 0.8, h[1] - 1.2, 1.2, 0.45); umriss(g, head, 0.45, 0.95, r);
+  // Maul mit Zahnkranz
+  const mx = h[0] + f * 1.6, my = h[1] + 0.2, mr = 0.9 + open * 0.9;
+  g.beginPath(); g.ellipse(mx, my, mr * 0.8, mr, 0, 0, 6.283); g.fillStyle = 'rgba(110,30,40,0.95)'; g.fill();
+  for (let k = 0; k < 6; k++) { const an = k / 6 * 6.283, c0 = [mx + Math.cos(an) * mr * 0.8, my + Math.sin(an) * mr], c1 = [mx + Math.cos(an) * mr * 0.25, my + Math.sin(an) * mr * 0.3]; zahn(g, [c0[0] + Math.sin(an) * 0.3, c0[1] - Math.cos(an) * 0.3], c1, [c0[0] - Math.sin(an) * 0.3, c0[1] + Math.cos(an) * 0.3], r, 0.6); }
+  leuchten(g, h[0] - f * 0.6, h[1] - 1.3, 0.8, FARBE.redEye, 0.5); punkt(g, h[0] - f * 0.6, h[1] - 1.3, 0.32);
+};
 
 // ---------- Neue Spielregeln ab Level 9 ----------
 // Schlamm (Level.mud: bremst, Sprung niedriger) und Sprungpilze (Level.sh: schleudern hoch).
@@ -3926,144 +4135,169 @@ function updateBossHud() {
 
 // ---------- Zeichnen ----------
 const FIRE = '200,70,30';
+const ZF = { fur: '62,50,60', dark: '34,28,36', belly: '120,100,104', collar: '118,70,40', eye: '255,90,30', mouth: '130,26,34', tongue: '206,86,96', ember: '255,140,40' };
 function drawBoss(g) {
   if (!Boss) return;
   if (Boss.kind === 'ork') return drawOrk(g);
   if (Boss.kind === 'drache') return drawDrache(g);
   const B = Boss, f = B.face;
   for (const fb of Fires) drawFire(g, fb);
-  // abgefallene Köpfe
-  for (const h of B.heads) if (h.fall) drawDogHead(g, h.fall.x, h.fall.y, f, h.fall.a, 0.7, 0, true, srand(Game.t / 5 | 0));
+  for (const h of B.heads) if (h.fall) drawDogHead(g, h.fall.x, h.fall.y, f, h.fall.a, 0.8, 0, true, srand(Game.t / 5 | 0));
   if (B.dead && B.deadT > 160) return;
   const r = srand(Math.floor(Game.t / 5) * 131 + 7);
-  const a = B.dead ? Math.max(0, 0.9 - B.deadT / 160) : (B.flash > 0 && (B.flash >> 1) % 2 ? 0.35 : 0.92);
+  const al = B.dead ? Math.max(0, 1 - B.deadT / 160) : (B.flash > 0 && (B.flash >> 1) % 2 ? 0.4 : 1);
   const W = (px, py) => bossWorld(px, py);
-  const o = (w, al = a, passes = 1) => ({ w, a: al, jit: 0.15, over: 0.2, passes, rng: r });
-  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+  const Wp = pts => pts.map(q => W(q[0], q[1]));
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round'; g.globalAlpha = al;
   const sink = B.dead ? Math.min(8, B.deadT * 0.1) : 0;
   const breathe = Math.sin(B.t * 0.07) * 0.8;
   const step = B.walkPh;
-  // Beine: hinten heller
-  const legs = [[-15, 0.0, 0.55], [5, Math.PI, 0.55], [-9, Math.PI, 1], [11, 0, 1]];
-  for (const [lx, phs, al] of legs) {
-    const s = Math.sin(step + phs), c = Math.max(0, Math.cos(step + phs));
-    const back = lx < 0;   // Hinterbeine knicken nach hinten
-    const hip = [lx, -16 + sink], knee = [lx + (back ? -2.5 : 2) + s * 1.5, -7 + sink * 0.5], paw = [lx + s * 4, -c * 2.5];
-    const th = back ? 4.2 : 3.2;
-    const leg = [[hip[0] - th, hip[1]], [knee[0] - 1.6, knee[1]], [paw[0] - 1.1, paw[1]], [paw[0] + 1.3, paw[1]], [knee[0] + 1.4, knee[1]], [hip[0] + th, hip[1]]].map(q => W(q[0], q[1]));
-    if (al === 1) fillPoly(g, leg);
-    sketchPoly(g, leg, o(0.5, a * al));
-    sketchLine(g, ...W(knee[0] - 1, knee[1] - 1), ...W(knee[0] + 0.6, knee[1] + 1.5), o(0.25, a * al * 0.6));
-    sketchPoly(g, [W(lx + s * 4 - 1, -0.3), W(lx + s * 4 + 3, -0.3)], o(0.9, a * al));
-    for (let k = 0; k < 3; k++) sketchLine(g, ...W(lx + s * 4 + 2.6, -0.4), ...W(lx + s * 4 + 3.4 + k * 0.3, 0.6 - k * 0.4), o(0.25, a * al));
-  }
-  // Schwanz, peitscht
+  bodenschatten(g, B.x - f * 3, B.y, 30, 0.22);
+  // Höllenglut von unten
+  leuchten(g, B.x, B.y - 6, 34, ZF.ember, 0.12 + B.phase * 0.05);
+  // Schwanz: dick, peitscht, mit Flammenspitze
   const tw = Math.sin(B.t * 0.12) * 4;
-  sketchPoly(g, [W(-21, -24 + sink), W(-27, -28 + tw * 0.4 + sink), W(-31, -34 + tw + sink), W(-30, -38 + tw * 1.2 + sink)], o(1.0));
-  // Körper: zottelige Fellkante
-  const body = [];
-  for (let i = 0; i <= 22; i++) {
-    const an = Math.PI * 2 * i / 22, fur = (i % 2 ? 1.6 : 0) + (an > Math.PI ? 0.6 : 0);
-    body.push(W(-4 + Math.cos(an) * (19 + fur), -19 + breathe * 0.3 + sink + Math.sin(an) * (9.5 + fur * 0.6)));
+  const tl = [[-20, -24], [-26, -28 + tw * 0.4], [-30, -34 + tw], [-29, -39 + tw * 1.2]].map(q => [q[0], q[1] + sink]);
+  const tk = kurve(tl, false, 5);
+  const tTop = [], tBot = [];
+  tk.forEach((p, i) => { const q = tk[Math.min(tk.length - 1, i + 1)], pp = tk[Math.max(0, i - 1)]; let dx = q[0] - pp[0], dy = q[1] - pp[1]; const L = Math.hypot(dx, dy) || 1; const w = 2.4 * (1 - i / tk.length) + 0.5; tTop.push([p[0] - dy / L * w, p[1] + dx / L * w]); tBot.push([p[0] + dy / L * w, p[1] - dx / L * w]); });
+  const tail = Wp([...tTop, ...tBot.reverse()]);
+  flaeche(g, tail, ZF.fur, 0.85, 0.3); umriss(g, tail, 0.45, 0.95, r);
+  const tip = W(tl[3][0], tl[3][1]);
+  drawFlamme(g, tip[0], tip[1] - 1, 3.2, r);
+  // Beine: hinten dunkler
+  const legs = [[-15, 0.0, 0.6], [5, Math.PI, 0.6], [-9, Math.PI, 1], [11, 0, 1]];
+  for (const [lx, phs, lal] of legs) {
+    const s = Math.sin(step + phs), c = Math.max(0, Math.cos(step + phs));
+    const back = lx < 0;
+    const hip = [lx, -16 + sink], knee = [lx + (back ? -2.5 : 2) + s * 1.5, -7 + sink * 0.5], paw = [lx + s * 4, -c * 2.5];
+    const th = back ? 4.6 : 3.4;
+    const leg = Wp(kurve([[hip[0] - th, hip[1] - 1], [knee[0] - 2, knee[1]], [paw[0] - 1.3, paw[1] - 1.6], [paw[0] - 1.2, paw[1]], [paw[0] + 2.8, paw[1]], [paw[0] + 1.4, paw[1] - 1.6], [knee[0] + 1.6, knee[1]], [hip[0] + th, hip[1] - 1]], true, 3));
+    g.globalAlpha = al * lal;
+    flaeche(g, leg, lal < 1 ? ZF.dark : ZF.fur, 0.85, 0.4);
+    fell(g, leg.slice(0, 8), 0.8, -1, 0.5, r, null, 2);
+    umriss(g, leg, 0.5, 0.95, r);
+    for (let k = 0; k < 3; k++) { const c0 = W(paw[0] + 2.4 - k * 0.2, paw[1] - 0.4 + k * 0.1); const c1 = W(paw[0] + 3.6 - k * 0.2, paw[1] + 0.3); linie(g, c0[0], c0[1], c1[0], c1[1], 0.35, 0.9, r, '220,210,190'); }
+    g.globalAlpha = al;
   }
-  fillPoly(g, body);
-  sketchPoly(g, body, o(0.55, a, 2));
-  // Fell-Schraffur, dunkler oben
-  g.beginPath();
-  for (let i = 0; i < 14; i++) {
-    const x = -19 + i * 2.4, y0 = -27 + Math.abs(i - 7) * 0.4 + sink, p0 = W(x, y0), p1 = W(x - 1.5, y0 + 4 + (i % 3));
-    g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]);
-  }
-  g.lineWidth = 0.3; g.strokeStyle = ink(a * 0.5); g.stroke();
-  // zottelige Mähne an den Schultern
-  const mane = [];
-  for (let i = 0; i <= 12; i++) { const an = -Math.PI * 0.75 + Math.PI * 1.25 * i / 12, rr = i % 2 ? 13 : 9.5; mane.push(W(8 + Math.cos(an) * rr * 0.75, -20 + sink + Math.sin(an) * rr)); }
-  fillPoly(g, mane);
-  sketchPoly(g, mane, o(0.5));
-  g.beginPath();
-  for (let i = 0; i < 8; i++) { const p0 = W(4 + i * 1.3, -27 + sink + (i % 2) * 2), p1 = W(3 + i * 1.3, -22 + sink + (i % 3)); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]); }
-  g.lineWidth = 0.3; g.strokeStyle = ink(a * 0.55); g.stroke();
-  // Rippen angedeutet, Stachelhalsband
-  for (let k = 0; k < 3; k++) sketchPoly(g, [W(-8 + k * 3, -22 + sink), W(-7 + k * 3, -17 + sink), W(-9 + k * 3, -13 + sink)], o(0.25, a * 0.5));
+  // Rumpf: zottelig
+  const bodyL = [];
+  for (let i = 0; i < 22; i++) { const an = Math.PI * 2 * i / 22, fur = (i % 2 ? 1.8 : 0) * (an > Math.PI ? 1 : 0.4); bodyL.push([-4 + Math.cos(an) * (19 + fur), -19 + breathe * 0.3 + sink + Math.sin(an) * (9.8 + fur * 0.6)]); }
+  const body = Wp(kurve(bodyL, true, 3));
+  flaeche(g, body, ZF.fur, 0.85, 0.5, 0.35);
+  schraffur(g, body, 1.4, 1, r, ZF.dark, 0.2, 0.22);
+  glanz(g, ...W(-6, -25 + sink), 9, 0.12);
+  fell(g, body, 1.4, 1, 0.6, r, ZF.dark, 2);
+  umriss(g, body, 0.6, 0.95, r);
+  // Rippen unter dem Fell
+  for (let k = 0; k < 3; k++) umriss(g, Wp(kurve([[-9 + k * 3.2, -23 + sink], [-8 + k * 3.2, -18 + sink], [-10 + k * 3.2, -13.5 + sink]])), 0.35, 0.45, r, null, 1);
+  // Mähne an den Schultern
+  const maneL = [];
+  for (let i = 0; i <= 14; i++) { const an = -Math.PI * 0.8 + Math.PI * 1.35 * i / 14, rr = i % 2 ? 14 : 10; maneL.push([8 + Math.cos(an) * rr * 0.78, -20 + sink + Math.sin(an) * rr]); }
+  const mane = Wp(maneL);
+  flaeche(g, mane, ZF.dark, 0.85, 0.35);
+  schraffur(g, mane, 0.9, -1, r, '10,8,12', 0.35);
+  umriss(g, mane, 0.5, 0.95, r);
   // Hälse und Köpfe (hinten zuerst)
   for (const i of [0, 2, 1]) {
     const h = B.heads[i];
     const base = [NECK_BASE[0] - i * 1.5, NECK_BASE[1] + i * 3 + sink];
     if (h.lost) {
-      // Stumpf mit Verband-Kringeln
       const st = W(base[0] + 4, base[1] - 2 + i);
-      sketchCircle(g, st[0], st[1], 2.2, o(0.5));
-      for (let k = 0; k < 3; k++) sketchLine(g, st[0] - 1.5, st[1] - 1 + k, st[0] + 1.5, st[1] - 0.5 + k, o(0.2, a * 0.6));
+      const stump = kurve(Array.from({ length: 8 }, (_, k) => [st[0] + Math.cos(k / 8 * 6.283) * 2.6, st[1] + Math.sin(k / 8 * 6.283) * 2.4]), true);
+      flaeche(g, stump, '236,226,206', 0.95, 0.3); umriss(g, stump, 0.45, 0.95, r);
+      for (let k = 0; k < 3; k++) linie(g, st[0] - 2, st[1] - 1.2 + k * 1.1, st[0] + 2, st[1] - 0.6 + k * 1.1, 0.25, 0.6, r);
+      leuchten(g, st[0] + f * 1.5, st[1], 2, '200,40,40', 0.3);
       continue;
     }
     const sh = h.shake ? [(Math.random() - 0.5) * h.shake, (Math.random() - 0.5) * h.shake] : [0, 0];
     const hx = h.x + sh[0], hy = h.y + sh[1] + sink;
     const mid = [(base[0] + hx) / 2 - 2, (base[1] + hy) / 2 - 3];
-    const neckTop = [W(base[0], base[1] - 4), W(mid[0], mid[1] - 3.2), W(hx - 3, hy - 3)];
-    const neckBot = [W(hx - 3, hy + 3), W(mid[0] + 1, mid[1] + 3.2), W(base[0], base[1] + 4)];
-    fillPoly(g, [...neckTop, ...neckBot]);
-    sketchPoly(g, neckTop, o(0.55));
-    sketchPoly(g, neckBot, o(0.55));
-    for (let k = 0; k < 3; k++) { const q = W(lerp(base[0], hx, 0.25 + k * 0.22) - 1, lerp(base[1], hy, 0.25 + k * 0.22) - 3.6); sketchLine(g, q[0], q[1], ...W(lerp(base[0], hx, 0.25 + k * 0.22) - 2.5, lerp(base[1], hy, 0.25 + k * 0.22) - 5.2), o(0.3)); }
+    const neckTop = kurve([[base[0] - 1, base[1] - 4.6], [mid[0], mid[1] - 3.6], [hx - 3, hy - 3.2]]);
+    const neckBot = kurve([[hx - 3, hy + 3.2], [mid[0] + 1, mid[1] + 3.6], [base[0], base[1] + 4.6]]);
+    const neck = Wp([...neckTop, ...neckBot]);
+    flaeche(g, neck, ZF.fur, 0.85, 0.4);
+    fell(g, Wp(neckTop), 1.1, 1, 0.6, r, ZF.dark);
+    umriss(g, Wp(neckTop), 0.55, 0.95, r); umriss(g, Wp(neckBot), 0.5, 0.95, r);
     // Stachelhalsband
-    for (let k = 0; k < 4; k++) { const q = W(lerp(base[0], hx, 0.3) + k * 0.3, lerp(base[1], hy, 0.3) - 3 + k * 2); sketchPoly(g, [q, W(lerp(base[0], hx, 0.3) - 2.2, lerp(base[1], hy, 0.3) - 3 + k * 2)], o(0.3)); }
+    const c0 = [lerp(base[0], hx, 0.32), lerp(base[1], hy, 0.32)];
+    const band = Wp([[c0[0] - 0.6, c0[1] - 4], [c0[0] + 1.2, c0[1] - 4.2], [c0[0] + 2, c0[1] + 4.2], [c0[0] + 0.2, c0[1] + 4.4]]);
+    flaeche(g, band, ZF.collar, 0.9, 0.3); umriss(g, [...band, band[0]], 0.35, 0.95, r, null, 1);
+    for (let k = 0; k < 3; k++) { const q = [c0[0] + 0.4 + k * 0.5, c0[1] - 2.8 + k * 2.8]; const sp = Wp([[q[0], q[1] - 0.7], [q[0] - 2.6, q[1]], [q[0], q[1] + 0.7]]); flaeche(g, sp, '170,172,180', 0.95, 0.2); umriss(g, sp, 0.25, 0.9, r, null, 1); }
     const angry = B.phase + (B.state === 'attack' && B.act && B.act.head === i ? 1 : 0);
-    drawDogHead(g, ...W(hx, hy), f, 0, a, h.open, false, r, angry, B.state === 'attack' && B.act && B.act.head === i && B.act.kind === 'fire');
-    // Ausrufezeichen beim Ausholen
+    drawDogHead(g, ...W(hx, hy), f, 0, al, h.open, false, r, angry, B.state === 'attack' && B.act && B.act.head === i && B.act.kind === 'fire');
     if (B.state === 'attack' && B.act && B.act.head === i && h.shake > 0.3) {
-      const q = W(hx, hy - 9);
-      sketchLine(g, q[0], q[1] - 2.5, q[0], q[1] + 0.5, o(0.5, 0.9));
-      g.beginPath(); g.arc(q[0], q[1] + 1.8, 0.35, 0, Math.PI * 2); g.fillStyle = ink(0.9); g.fill();
+      const q = W(hx, hy - 10);
+      linie(g, q[0], q[1] - 2.6, q[0], q[1] + 0.4, 0.6, 0.95, r, ZF.eye); punkt(g, q[0], q[1] + 1.7, 0.4, ZF.eye);
     }
   }
   g.restore();
 }
 
-// Wolfskopf: lange Schnauze, Ohren, böses Auge, Zähne; open 0..1 öffnet das Maul
+// kleine Flamme (Schwanzspitze, Feuerbälle)
+function drawFlamme(g, x, y, s, r) {
+  const fl = Math.sin(Game.t * 0.5 + x) * 0.4;
+  leuchten(g, x, y, s * 2.2, ZF.ember, 0.45);
+  const outer = kurve([[x - s * 0.8, y + s * 0.5], [x - s * 0.9, y - s * 0.3], [x - s * 0.3, y - s * (1.2 + fl)], [x, y - s * 0.6], [x + s * 0.3, y - s * (1.6 - fl)], [x + s * 0.9, y - s * 0.2], [x + s * 0.7, y + s * 0.6], [x, y + s * 0.8]], true, 3);
+  pfad(g, outer); g.fillStyle = 'rgba(230,90,30,0.85)'; g.fill();
+  const inner = kurve([[x - s * 0.4, y + s * 0.4], [x - s * 0.2, y - s * 0.4], [x + s * 0.1, y - s * 0.8], [x + s * 0.4, y], [x, y + s * 0.5]], true, 3);
+  pfad(g, inner); g.fillStyle = 'rgba(255,215,90,0.9)'; g.fill();
+  umriss(g, outer, 0.3, 0.8, r, '150,40,20', 1);
+}
+
+// Wolfskopf: lange Schnauze, Ohren, glühendes Auge, Zähne; open 0..1 öffnet das Maul
 function drawDogHead(g, x, y, f, rot, a, open, dead, r, angry = 0, fire = false) {
   const cs = Math.cos(rot), sn = Math.sin(rot);
-  const Z = 1.3;
+  const Z = 1.35;
   const H = (px, py) => [x + (px * cs - py * sn) * f * Z, y + (px * sn + py * cs) * Z];
-  const o = (w, al = a) => ({ w, a: al, jit: 0.1, over: 0.1, passes: 1, rng: r });
+  const Hp = pts => pts.map(q => H(q[0], q[1]));
   const jaw = open * 3.2;
-  const skull = [H(-4, -1), H(-3, -4), H(0, -4.6), H(3, -3.6), H(8, -2.2), H(9.2, -1.2), H(9, 0.2), H(3.5, 0.6), H(-1, 2.5), H(-4, 1.5), H(-4, -1)];
-  fillPoly(g, skull);
-  sketchPoly(g, skull, { ...o(0.5), passes: 2 });
-  const lower = [H(-1, 2.0), H(3, 1.0 + jaw * 0.6), H(8.4, 0.8 + jaw), H(8, 2.0 + jaw), H(2, 3.4 + jaw * 0.4), H(-1, 2.5)];
-  fillPoly(g, lower);
-  sketchPoly(g, lower, o(0.45));
-  // Zähne
-  g.beginPath();
-  for (let k = 0; k < 4; k++) { const tx = 3.6 + k * 1.3; const a0 = H(tx, 0.4), a1 = H(tx + 0.4, 1.3 + jaw * 0.2); g.moveTo(...a0); g.lineTo(...a1); const b0 = H(tx + 0.3, 1.1 + jaw * 0.6 + k * 0.05 * jaw), b1 = H(tx + 0.6, 0.3 + jaw * 0.65); g.moveTo(...b0); g.lineTo(...b1); }
-  g.lineWidth = 0.3; g.strokeStyle = ink(a); g.stroke();
+  const old = g.globalAlpha; if (dead) g.globalAlpha = old * a;
+  // Ohren hinten
+  const earB = Hp([[-0.8, -4.2], [0.6, -8.2], [1.8, -4.2]]);
+  flaeche(g, earB, ZF.dark, 0.9, 0.2); umriss(g, earB, 0.4, 0.9, r);
+  // Maulinneres und Zunge
+  if (open > 0.05) {
+    const inside = Hp([[2, 0.6], [8.6, -0.2], [8.6, 1 + jaw], [2, 2.6]]);
+    flaeche(g, inside, ZF.mouth, 0.95, 0.3);
+    const tongue = Hp(kurve([[3, 1.6 + jaw * 0.5], [6, 1.4 + jaw * 0.7], [8, 2 + jaw * 0.9], [6.5, 2.4 + jaw * 0.7], [3.2, 2.2 + jaw * 0.4]], true));
+    flaeche(g, tongue, ZF.tongue, 0.9, 0.2);
+    if (fire) { const m = H(6.5, 1.2 + jaw * 0.5); leuchten(g, m[0], m[1], 3 + open * 3, ZF.ember, 0.9); }
+  }
+  // Unterkiefer
+  const lower = Hp(kurve([[-1, 2.0], [3, 1.2 + jaw * 0.6], [8.6, 0.9 + jaw], [8.2, 2.2 + jaw], [2, 3.6 + jaw * 0.4], [-1.2, 2.8]], true, 3));
+  flaeche(g, lower, ZF.fur, 0.88, 0.35); umriss(g, lower, 0.45, 0.95, r);
+  for (let k = 0; k < 4; k++) { const tx = 3.8 + k * 1.2; zahn(g, H(tx - 0.4, 1.3 + jaw * (0.62 + k * 0.08)), H(tx, -0.1 + jaw * (0.62 + k * 0.08)), H(tx + 0.4, 1.3 + jaw * (0.62 + k * 0.08)), r); }
+  // Oberkopf mit Schnauze
+  const skull = Hp(kurve([[-4.2, -0.6], [-3.2, -4.2], [0, -4.9], [3.2, -3.8], [6.5, -2.8], [9, -1.8], [9.6, -0.6], [9, 0.5], [3.5, 0.8], [-1, 2.6], [-4.2, 1.6]], true, 3));
+  flaeche(g, skull, ZF.fur, 0.88, 0.42, 0.4);
+  schraffur(g, Hp([[-4, -0.6], [-3, -4], [0, -4.8], [1.5, -2], [-1, 2]]), 0.8, 1, r, ZF.dark, 0.35);
+  fell(g, Hp(kurve([[-4.2, 1.6], [-4.6, -0.6], [-3.2, -4.2]])), 1, -1, 0.6, r, ZF.dark);
+  umriss(g, skull, 0.55, 0.95, r);
+  for (let k = 0; k < 4; k++) { const tx = 3.6 + k * 1.3; zahn(g, H(tx - 0.4, 0.5), H(tx + (k === 0 ? 0.1 : 0), 1.6 + (k === 0 ? 0.6 : 0) + jaw * 0.15), H(tx + 0.4, 0.5), r); }
   // Nase
-  g.beginPath(); g.arc(...H(9, -1.2), 0.6, 0, Math.PI * 2); g.fillStyle = ink(a); g.fill();
-  // Ohren, spitz
-  sketchPoly(g, [H(-2.6, -3.4), H(-3.6, -7.6), H(-0.4, -4.4)], o(0.45));
-  sketchPoly(g, [H(-0.6, -4.3), H(0.6, -7.9), H(1.6, -4.2)], o(0.4, a * 0.8));
+  const nose = Hp(kurve([[8.4, -1.9], [9.6, -1.6], [9.7, -0.7], [8.7, -0.8]], true));
+  flaeche(g, nose, '20,16,22', 0.95, 0); glanz(g, ...H(9, -1.6), 0.4, 0.7);
+  // Ohr vorn mit rosa Innenseite
+  const ear = Hp([[-2.8, -3.4], [-3.8, -8], [-0.4, -4.4]]), earIn = Hp([[-2.4, -3.8], [-3.1, -6.8], [-1.1, -4.4]]);
+  flaeche(g, ear, ZF.fur, 0.9, 0.2); flaeche(g, earIn, ZF.tongue, 0.6, 0); umriss(g, ear, 0.45, 0.95, r);
   // Auge und Braue
   if (dead) {
-    sketchLine(g, ...H(1.2, -2.6), ...H(2.6, -1.4), o(0.3)); sketchLine(g, ...H(1.2, -1.4), ...H(2.6, -2.6), o(0.3));
+    linie(g, ...H(1.2, -2.6), ...H(2.6, -1.4), 0.35, 0.9, r); linie(g, ...H(1.2, -1.4), ...H(2.6, -2.6), 0.35, 0.9, r);
   } else {
-    g.beginPath(); g.arc(...H(2.2, -2.1), 0.65 + angry * 0.12, 0, Math.PI * 2); g.fillStyle = ink(a); g.fill();
-    sketchLine(g, ...H(0.4, -3.6 + angry * 0.1), ...H(4.2, -2.6 + angry * 0.4), o(0.55));
+    const e = H(2.3, -2.1);
+    leuchten(g, e[0], e[1], 2.4 + angry * 0.6, ZF.eye, 0.75);
+    g.beginPath(); g.ellipse(e[0], e[1], 0.95 + angry * 0.12, 0.6, rot, 0, 6.283); g.fillStyle = 'rgba(255,200,80,0.98)'; g.fill();
+    g.beginPath(); g.ellipse(e[0] + f * 0.15, e[1], 0.22, 0.55, 0, 0, 6.283); g.fillStyle = `rgba(${DUNKEL},0.95)`; g.fill();
+    const br = Hp([[0.2, -3.5 + angry * 0.1], [2.2, -3.1 + angry * 0.25], [4.4, -2.5 + angry * 0.45]]);
+    umriss(g, br, 0.75, 0.95, r, ZF.dark, 1);
   }
-  // Glut im Maul vor dem Feuerspucken
-  if (fire && open > 0.2) {
-    const old = inkCol; inkCol = FIRE;
-    sketchCircle(g, ...H(6.5, 1.2 + jaw * 0.5), 0.8 + open * 0.8, { w: 0.4, a: 0.9, passes: 1, rng: r });
-    inkCol = old;
-  }
+  g.globalAlpha = old;
 }
 
 function drawFire(g, fb) {
   const r = srand((Game.t >> 1) * 17 + (fb.x | 0));
-  const old = inkCol; inkCol = FIRE;
-  const x = fb.x, y = fb.y, fl = Math.sin(Game.t * 0.6 + fb.x) * 0.6;
-  const pts = [[x - 2.6, y + 1.5], [x - 2.8, y - 0.5], [x - 1.4, y - 2.6 - fl], [x - 0.6, y - 1.6], [x + 0.2, y - 4.2 + fl], [x + 1.2, y - 1.8], [x + 2.2, y - 3 - fl], [x + 2.8, y], [x + 2.2, y + 1.8], [x - 2.6, y + 1.5]];
-  sketchPoly(g, pts, { w: 0.5, a: 0.9, jit: 0.25, passes: 2, rng: r });
-  sketchCircle(g, x, y + 0.2, 1.1, { w: 0.35, a: 0.8, passes: 1, rng: r });
-  inkCol = old;
+  drawFlamme(g, fb.x, fb.y + 0.6, 3, r);
 }
 
 // ---------- Endgegner Level 10: Grakk, ein großer, ungeschickter Ork mit Dornenkeule ----------
@@ -4298,93 +4532,140 @@ function orkDie() {
 }
 
 // ---------- Zeichnen ----------
+const OF = { skin: '106,148,64', dark: '58,88,38', belly: '150,182,96', cloth: '132,92,50', belt: '82,56,34', iron: '118,120,132', horn: '232,216,178', wood: '138,94,52', eye: '250,210,60', rage: '240,60,30' };
 function drawOrk(g) {
   const B = Boss, f = B.face;
   drawBrocken(g); drawWellen(g);
   const r = srand(Math.floor(Game.t / 5) * 151 + 3);
-  const a = B.flash > 0 && (B.flash >> 1) % 2 ? 0.4 : 0.92;
-  const o = (w, al = a, passes = 1) => ({ w, a: al, jit: 0.15, over: 0.2, passes, rng: r });
-  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
-  // tot: kippt nach hinten um
+  const al = B.flash > 0 && (B.flash >> 1) % 2 ? 0.45 : 1;
+  if (!B.fall) bodenschatten(g, B.x, B.y, 18, 0.22);
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round'; g.globalAlpha = al;
   const fall = smooth(B.fall);
   g.translate(B.x - f * 10 * fall, B.y);
   g.rotate(-f * fall * 1.45);
   g.translate(f * 10 * fall, 0);
   const W = (px, py) => [px * f, py];
+  const Wp = pts => pts.map(q => W(q[0], q[1]));
   const sleep = B.state === 'sleep', rage = B.phase && !B.dead;
   const hunch = B.sh * 6 + (sleep ? 6 : 0), lean = B.lean;
   const step = B.walkPh, br = Math.sin(B.t * (sleep ? 0.04 : 0.08)) * 0.9;
-  // Beine: dick und krumm
-  for (const [lx, ph, al] of [[-5, 0, 0.55], [5, Math.PI, 1]]) {
+  if (rage) leuchten(g, 0, -22, 30, OF.rage, 0.1);
+  // Beine: dick und krumm, mit Fußwickeln
+  for (const [lx, ph, lal] of [[-5, 0, 0.65], [5, Math.PI, 1]]) {
     const s = Math.sin(step + ph), c = Math.max(0, Math.cos(step + ph));
-    const hip = W(lx * 0.6, -12 + hunch * 0.3), foot = W(lx + s * 5, -c * 3), knee = W(lx + 2 + s * 2.5, -6 - c * 1.5);
-    const leg = [[hip[0] - 3.5, hip[1]], [knee[0] - 3, knee[1]], [foot[0] - 3, foot[1] - 2], [foot[0] + f * 5, foot[1] - 1.5], [foot[0] + f * 5, foot[1]], [foot[0] - 3.5, foot[1]], [foot[0] + 3, foot[1] - 2.5], [knee[0] + 3, knee[1]], [hip[0] + 3.5, hip[1]]];
-    fillPoly(g, leg); sketchPoly(g, leg, o(0.55, a * al));
+    const hip = [lx * 0.6, -12 + hunch * 0.3], foot = [lx + s * 5, -c * 3], knee = [lx + 2 + s * 2.5, -6 - c * 1.5];
+    const leg = Wp(kurve([[hip[0] - 3.8, hip[1]], [knee[0] - 3.2, knee[1]], [foot[0] - 3, foot[1] - 2.4], [foot[0] - 3.2, foot[1]], [foot[0] + 5.4, foot[1]], [foot[0] + 4.6, foot[1] - 1.8], [foot[0] + 2.6, foot[1] - 2.8], [knee[0] + 3.2, knee[1]], [hip[0] + 3.8, hip[1]]], true, 3));
+    g.globalAlpha = al * lal;
+    flaeche(g, leg, lal < 1 ? OF.dark : OF.skin, 0.88, 0.42);
+    umriss(g, leg, 0.55, 0.95, r);
+    for (let k = 0; k < 2; k++) linie(g, ...W(foot[0] - 2.8, foot[1] - 1.2 - k * 1.1), ...W(foot[0] + 2.4, foot[1] - 1.6 - k * 1.1), 0.4, 0.8, r, OF.belt);
+    for (let k = 0; k < 3; k++) { const t0 = W(foot[0] + 3 + k * 0.9, foot[1] - 0.2); punkt(g, t0[0], t0[1], 0.45, '230,220,190'); }
+    g.globalAlpha = al;
   }
-  // Rumpf: Buckel, Bauch, Lendenschurz
+  // Rumpf: Buckel, Bauch
   const lx = lean * 10;
-  const body = [W(-9, -10), W(-12 + lx * 0.3, -20 + hunch * 0.5), W(-10 + lx, -30 + hunch), W(-2 + lx, -34 + hunch + br * 0.3), W(8 + lx, -30 + hunch), W(12 + lx * 0.6, -20 + hunch * 0.5 + br), W(10, -10), W(0, -9)];
-  fillPoly(g, body); sketchPoly(g, [...body, body[0]], o(0.6, a, 2));
-  // Bauchfalte und Gürtel
-  sketchLine(g, ...W(-9, -13), ...W(10, -13), o(0.45));
-  for (let i = 0; i < 4; i++) sketchLine(g, ...W(-8 + i * 5, -13), ...W(-9 + i * 5 + (i % 2), -6.5), o(0.35, a * 0.8));
-  sketchCircle(g, ...W(1, -13), 1.4, o(0.35));
-  hatchIn(g, [W(-11, -20 + hunch * 0.5), W(-10 + lx, -30 + hunch), W(-2 + lx, -34 + hunch), W(-4, -22)], 1.1, 1, r, a * 0.5);   // Fell auf dem Buckel
+  const bodyL = [[-9, -9.5], [-12.5 + lx * 0.3, -20 + hunch * 0.5], [-10 + lx, -30.5 + hunch], [-2 + lx, -34.5 + hunch + br * 0.3], [8 + lx, -30 + hunch], [12.5 + lx * 0.6, -20 + hunch * 0.5 + br], [10.5, -10], [0, -8.5]];
+  const body = Wp(kurve(bodyL, true, 4));
+  flaeche(g, body, OF.skin, 0.88, 0.5, 0.35);
+  const belly = Wp(kurve([[0 + lx * 0.3, -25 + hunch * 0.7], [8 + lx * 0.5, -22 + hunch * 0.5 + br], [9.5, -14], [2, -11], [-1, -17]], true));
+  flaeche(g, belly, OF.belly, 0.75, 0.25, 0.3);
+  umriss(g, Wp(kurve([[2, -18], [5, -16.5], [8, -17.5]])), 0.3, 0.6, r, OF.dark, 1);   // Bauchnabel-Falte
+  schraffur(g, Wp([[-11, -20 + hunch * 0.5], [-10 + lx, -30 + hunch], [-2 + lx, -34 + hunch], [-4, -22], [-8, -12]]), 1.0, 1, r, OF.dark, 0.45);
+  for (let k = 0; k < 3; k++) linie(g, ...W(-6 + k * 2 + lx * 0.6, -26 + hunch + k), ...W(-3 + k * 2 + lx * 0.6, -23.5 + hunch + k), 0.3, 0.7, r, '150,60,50');   // Narben
+  umriss(g, body, 0.65, 0.95, r);
+  // Lendenschurz und Gürtel
+  const cloth = Wp([[-9.5, -13.5], [10.2, -13.5], [9.5, -6.2], [6, -7.6], [3, -5.8], [-1, -7.4], [-4, -5.6], [-8.5, -7]]);
+  flaeche(g, cloth, OF.cloth, 0.88, 0.4); schraffur(g, cloth, 0.9, -1, r, DUNKEL, 0.25); umriss(g, [...cloth, cloth[0]], 0.45, 0.95, r);
+  const belt = Wp([[-10, -15], [10.6, -15], [10.4, -12.6], [-9.8, -12.6]]);
+  flaeche(g, belt, OF.belt, 0.92, 0.2); umriss(g, [...belt, belt[0]], 0.4, 0.95, r, null, 1);
+  const bk = W(1, -13.8); sketchCircle(g, bk[0], bk[1], 1.5, { w: 0.4, a: 0.95, passes: 1, rng: r }); g.beginPath(); g.arc(bk[0], bk[1], 1.3, 0, 6.283); g.fillStyle = `rgba(${OF.iron},0.9)`; g.fill(); glanz(g, bk[0] - 0.4, bk[1] - 0.4, 0.8, 0.7);
+  // Schulterpanzer mit Stacheln (hinten)
+  const pad = Wp(kurve([[-7 + lx, -27 + hunch], [-4 + lx, -33 + hunch], [3 + lx, -34 + hunch], [6 + lx, -29 + hunch], [0 + lx, -27.5 + hunch]], true));
+  flaeche(g, pad, OF.iron, 0.88, 0.45); glanz(g, ...W(-1 + lx, -32 + hunch), 2.2, 0.5); umriss(g, pad, 0.5, 0.95, r);
+  for (let k = 0; k < 3; k++) { const q = [-4 + k * 3 + lx, -33.6 + hunch - (k === 1 ? 0.5 : 0)]; const sp = Wp([[q[0] - 1, q[1] + 0.4], [q[0] - 0.4, q[1] - 3.4], [q[0] + 0.8, q[1] + 0.4]]); flaeche(g, sp, '200,200,206', 0.95, 0.2); umriss(g, sp, 0.3, 0.9, r, null, 1); }
   // Kopf: klein, vorgeschoben, Hauer und Unterbiss
   const hx = 10 + lx * 1.3 + (sleep ? -2 : 0), hy = -33 + hunch * 1.15 + br * 0.4 + (sleep ? 4 : 0);
-  const head = [W(hx - 4, hy + 3), W(hx - 4, hy - 4), W(hx, hy - 6.5), W(hx + 4.5, hy - 4.5), W(hx + 6, hy - 0.5), W(hx + 6.5, hy + 3.5), W(hx + 3, hy + 5), W(hx - 2, hy + 4.5)];
-  fillPoly(g, head); sketchPoly(g, [...head, head[0]], o(0.55, a, 2));
+  const ear = Wp([[hx - 3, hy - 1], [hx - 7.6, hy - 3.8], [hx - 6.4, hy - 1.6], [hx - 3.6, hy + 1.6]]);
+  flaeche(g, ear, OF.skin, 0.88, 0.3); umriss(g, [...ear, ear[0]], 0.4, 0.95, r);
+  linie(g, ...W(hx - 6.6, hy - 2.6), ...W(hx - 6.8, hy - 1.2), 0.5, 0.9, r, '200,170,60');   // Ohrring
+  const head = Wp(kurve([[hx - 4, hy + 3], [hx - 4.2, hy - 3.6], [hx, hy - 6.4], [hx + 4.4, hy - 4.6], [hx + 6.2, hy - 0.6], [hx + 6.8, hy + 3.4], [hx + 3.4, hy + 5.2], [hx - 2, hy + 4.6]], true, 3));
+  flaeche(g, head, OF.skin, 0.9, 0.42);
+  // Unterkiefer vorgeschoben
+  const jaw = Wp(kurve([[hx + 0.5, hy + 2.6], [hx + 6.8, hy + 2.4], [hx + 6.6, hy + 4.6], [hx + 2.4, hy + 5.6]], true));
+  flaeche(g, jaw, OF.skin, 0.9, 0.35); umriss(g, jaw, 0.4, 0.9, r, null, 1);
+  umriss(g, head, 0.6, 0.95, r);
+  // Nase
+  umriss(g, Wp(kurve([[hx + 5.4, hy - 1.2], [hx + 7, hy + 0.2], [hx + 5.6, hy + 1]])), 0.45, 0.9, r, OF.dark, 1);
   // Helm mit Horn
-  sketchPoly(g, [W(hx - 4.5, hy - 2.5), W(hx - 3, hy - 6), W(hx + 1, hy - 7.5), W(hx + 5, hy - 5), W(hx + 5.3, hy - 3)], o(0.5));
-  sketchPoly(g, [W(hx - 1, hy - 7), W(hx - 4, hy - 12), W(hx + 1.5, hy - 7.6)], o(0.45));
-  hatchIn(g, [W(hx - 4.5, hy - 2.5), W(hx - 3, hy - 6), W(hx + 1, hy - 7.5), W(hx + 5, hy - 5), W(hx + 5.3, hy - 3)], 0.9, -1, r, a * 0.6);
-  // Auge: im Schlaf zu, in Wut groß
-  if (sleep || B.dead) sketchLine(g, ...W(hx + 2.5, hy - 1.5), ...W(hx + 4.5, hy - 1.5), o(0.35));
-  else { sketchCircle(g, ...W(hx + 3.5, hy - 1.5), rage ? 1.4 : 1, o(0.35)); eyeDot(g, ...W(hx + 3.8, hy - 1.4), rage ? 0.7 : 0.5, a); }
-  if (rage) sketchLine(g, ...W(hx + 1.5, hy - 3.8), ...W(hx + 5.5, hy - 2.8), o(0.45));   // böse Braue
+  const helm = Wp(kurve([[hx - 4.8, hy - 2.2], [hx - 3.2, hy - 6.2], [hx + 1, hy - 7.8], [hx + 5.2, hy - 5.2], [hx + 5.6, hy - 2.8], [hx + 0.5, hy - 3.6]], true));
+  flaeche(g, helm, OF.iron, 0.9, 0.45); glanz(g, ...W(hx, hy - 6.4), 2, 0.55);
+  for (let k = 0; k < 4; k++) punkt(g, ...W(hx - 3.6 + k * 2.6, hy - 3.2 - Math.sin(k) * 0.5), 0.3, '70,72,80');
+  umriss(g, helm, 0.5, 0.95, r);
+  const horn = Wp(kurve([[hx - 1.4, hy - 7.2], [hx - 3.6, hy - 10], [hx - 5.6, hy - 13], [hx - 3.4, hy - 10.8], [hx + 1.4, hy - 7.6]], true));
+  flaeche(g, horn, OF.horn, 0.95, 0.35); umriss(g, horn, 0.4, 0.95, r);
+  for (let k = 0; k < 3; k++) linie(g, ...W(hx - 1.6 - k * 1.1, hy - 8 - k * 1.2), ...W(hx - 0.4 - k * 1.1, hy - 8.4 - k * 1.2), 0.22, 0.6, r);
+  // Auge: im Schlaf zu, in Wut rot glühend
+  const e = W(hx + 3.5, hy - 1.5);
+  if (sleep || B.dead) umriss(g, Wp(kurve([[hx + 2.3, hy - 1.7], [hx + 3.5, hy - 1.1], [hx + 4.7, hy - 1.7]])), 0.4, 0.9, r, null, 1);
+  else {
+    leuchten(g, e[0], e[1], rage ? 3.2 : 2, rage ? OF.rage : OF.eye, 0.7);
+    g.beginPath(); g.arc(e[0], e[1], rage ? 1.3 : 1, 0, 6.283); g.fillStyle = rage ? 'rgba(255,140,60,0.98)' : 'rgba(255,236,150,0.98)'; g.fill();
+    punkt(g, e[0] + f * 0.3, e[1] + 0.1, rage ? 0.6 : 0.45);
+  }
+  umriss(g, Wp([[hx + 1.4, hy - 3.4 + (rage ? -0.2 : 0)], [hx + 3.6, hy - 3.1 + (rage ? 0.4 : 0)], [hx + 5.8, hy - 2.4 + (rage ? 0.8 : 0)]]), 0.8, 0.95, r, OF.dark, 1);
   // Hauer
-  sketchPoly(g, [W(hx + 4, hy + 3.5), W(hx + 4.3, hy + 0.5), W(hx + 5.2, hy + 3.4)], o(0.4));
-  sketchPoly(g, [W(hx + 1.5, hy + 4), W(hx + 1.6, hy + 1.6), W(hx + 2.6, hy + 4)], o(0.35));
-  // Ohr
-  sketchPoly(g, [W(hx - 3, hy - 1), W(hx - 7, hy - 3.5), W(hx - 3.5, hy + 1.5)], o(0.4));
+  zahn(g, W(hx + 3.6, hy + 3.2), W(hx + 4.2, hy - 0.4), W(hx + 5.2, hy + 3), r);
+  zahn(g, W(hx + 1.2, hy + 3.4), W(hx + 1.6, hy + 1.2), W(hx + 2.4, hy + 3.4), r);
   // Schlaf-Zs
   if (sleep) for (let i = 0; i < 3; i++) {
     const p = ((B.t * 0.01 + i / 3) % 1), zx = W(hx + 3 + p * 8, 0)[0], zy = hy - 6 - p * 16, s = 1.2 + p * 1.5;
-    sketchPoly(g, [[zx - s, zy - s], [zx + s, zy - s], [zx - s, zy + s], [zx + s, zy + s]], o(0.35, a * (1 - p)));
+    sketchPoly(g, [[zx - s, zy - s], [zx + s, zy - s], [zx - s, zy + s], [zx + s, zy + s]], { w: 0.4, a: 0.9 * (1 - p), jit: 0.1, passes: 1, rng: r });
   }
-  // benommen: Sterne kreisen
   if (B.state === 'dazed' || (B.dead && B.deadT > 40)) for (let i = 0; i < 3; i++) {
     const an = B.t * 0.12 + i * 2.1, sx = W(hx + Math.cos(an) * 7, 0)[0], sy = hy - 9 + Math.sin(an) * 2;
-    for (let k = 0; k < 3; k++) { const q = k / 3 * Math.PI; sketchLine(g, sx - Math.cos(q) * 1.4, sy - Math.sin(q) * 1.4, sx + Math.cos(q) * 1.4, sy + Math.sin(q) * 1.4, o(0.3)); }
+    for (let k = 0; k < 3; k++) { const q = k / 3 * Math.PI; linie(g, sx - Math.cos(q) * 1.4, sy - Math.sin(q) * 1.4, sx + Math.cos(q) * 1.4, sy + Math.sin(q) * 1.4, 0.35, 0.95, r, '210,160,40'); }
   }
-  // Wutdampf
   if (rage && B.t % 12 < 6) FX.add(B.x + f * (hx - 3), B.y + hy - 6, rnd(-0.3, 0.3), -0.6, 18, 0.4, -0.01, 0.95, 'flick');
   // Arm mit Keule
   const shx = 4 + lx, shy = -27 + hunch;
-  let cx, cy, L = 28;
-  if (B.state === 'sweep' || B.state === 'sweepWind') { cx = Math.cos(B.club) * L; cy = Math.sin(B.club) * 4; }   // waagerecht, verkürzt
+  const L = 28;
+  let cx, cy;
+  if (B.state === 'sweep' || B.state === 'sweepWind') { cx = Math.cos(B.club) * L; cy = Math.sin(B.club) * 4; }
   else { cx = Math.cos(B.club) * L; cy = Math.sin(B.club) * L; }
-  const dead = B.dead;
-  if (dead) { cx = 22; cy = 20; }
+  if (B.dead) { cx = 22; cy = 20; }
   const hand = [shx + cx * 0.28, shy + cy * 0.28];
-  sketchPoly(g, [W(shx, shy), W((shx + hand[0]) / 2 + 1, (shy + hand[1]) / 2 + 2), W(...hand)], o(1.6, a * 0.9));
-  sketchCircle(g, ...W(...hand), 2.2, o(0.45));
-  drawOrkClub(g, W(...hand), W(shx + cx, shy + cy), o, r, a);
+  const el = [(shx + hand[0]) / 2 + 1, (shy + hand[1]) / 2 + 2];
+  const armLine = (p, q, w) => { const dx = q[0] - p[0], dy = q[1] - p[1], Ln = Math.hypot(dx, dy) || 1, nx = -dy / Ln, ny = dx / Ln; return Wp([[p[0] + nx * w, p[1] + ny * w], [q[0] + nx * w * 0.8, q[1] + ny * w * 0.8], [q[0] - nx * w * 0.8, q[1] - ny * w * 0.8], [p[0] - nx * w, p[1] - ny * w]]); };
+  const up = armLine([shx, shy], el, 2.6), lo = armLine(el, hand, 2.2);
+  flaeche(g, up, OF.skin, 0.9, 0.35); umriss(g, [...up, up[0]], 0.45, 0.95, r);
+  flaeche(g, lo, OF.skin, 0.9, 0.35); umriss(g, [...lo, lo[0]], 0.45, 0.95, r);
+  const band = armLine([lerp(el[0], hand[0], 0.55), lerp(el[1], hand[1], 0.55)], [lerp(el[0], hand[0], 0.8), lerp(el[1], hand[1], 0.8)], 2.4);
+  flaeche(g, band, OF.belt, 0.9, 0.2); umriss(g, [...band, band[0]], 0.3, 0.9, r, null, 1);
+  drawOrkClub(g, W(...hand), W(shx + cx, shy + cy), null, r, 1);
+  const fist = kurve(Array.from({ length: 8 }, (_, k) => [W(...hand)[0] + Math.cos(k / 8 * 6.283) * 2.4, hand[1] + Math.sin(k / 8 * 6.283) * 2.2]), true);
+  flaeche(g, fist, OF.skin, 0.92, 0.3); umriss(g, fist, 0.45, 0.95, r);
   g.restore();
 }
 function drawOrkClub(g, h, t, o, r, a) {
   const dx = t[0] - h[0], dy = t[1] - h[1], L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
   const P2 = (s, w) => [h[0] + ux * s + nx * w, h[1] + uy * s + ny * w];
   const len = L * 1.1;
-  const club = [P2(-2, -1.2), P2(len * 0.45, -2), P2(len * 0.85, -4), P2(len, -3.2), P2(len + 1, 0), P2(len, 3.2), P2(len * 0.85, 4), P2(len * 0.45, 2), P2(-2, 1.2)];
-  fillPoly(g, club); sketchPoly(g, [...club, club[0]], o(0.55, a, 2));
-  sketchLine(g, ...P2(len * 0.3, 0), ...P2(len * 0.8, 0.8), o(0.25, a * 0.6));   // Holzmaserung
-  // Dornen
+  const club = kurve([P2(-2.4, -1.3), P2(len * 0.45, -2), P2(len * 0.85, -4.2), P2(len + 0.6, -3), P2(len + 1.4, 0), P2(len + 0.6, 3), P2(len * 0.85, 4.2), P2(len * 0.45, 2), P2(-2.4, 1.3)], true, 3);
+  // Dornen zuerst (stecken im Holz)
   for (let i = 0; i < 7; i++) {
     const s = len * (0.55 + (i >> 1) * 0.13), side = i % 2 ? 1 : -1, w = 2 + (s / len) * 2.2;
-    sketchPoly(g, [P2(s - 1, side * w), P2(s + 0.3, side * (w + 2.8)), P2(s + 1, side * w)], o(0.35));
+    const sp = [P2(s - 0.9, side * (w - 0.4)), P2(s + 0.3, side * (w + 3)), P2(s + 0.9, side * (w - 0.4))];
+    flaeche(g, sp, '196,198,206', 0.95, 0.25); umriss(g, sp, 0.3, 0.95, r, null, 1);
   }
-  sketchPoly(g, [P2(len + 0.6, -1), P2(len + 3.6, 0), P2(len + 0.6, 1)], o(0.35));
+  const tipS = [P2(len + 0.8, -1), P2(len + 4, 0), P2(len + 0.8, 1)];
+  flaeche(g, tipS, '196,198,206', 0.95, 0.25); umriss(g, tipS, 0.3, 0.95, r, null, 1);
+  flaeche(g, club, OF.wood, 0.9, 0.3);
+  const cb = rahmen(club);
+  schraffur(g, club, 1.1, 1, r, '90,60,30', 0.35);
+  for (let k = 0; k < 2; k++) umriss(g, kurve([P2(len * 0.2, -0.6 + k * 1.2), P2(len * 0.5, -1 + k * 1.6), P2(len * 0.8, -0.4 + k * 2)]), 0.25, 0.6, r, '90,60,30', 1);
+  const knot = P2(len * 0.66, 1.4); sketchCircle(g, knot[0], knot[1], 0.9, { w: 0.3, a: 0.7, passes: 1, rng: r });
+  void cb;
+  umriss(g, club, 0.6, 0.95, r);
 }
 
 // Steine (und Feuerbrocken des Drachen) mit Warnschatten, Bodenwellen
@@ -4414,7 +4695,7 @@ function drawWellen(g) {
   }
 }
 
-// ---------- Endgegner Level 15: Ignivar, der Aschedrache ----------
+// ---------- Endgegner Level 15: Kira, die Aschedrachin ----------
 // Auftritt: Beben, Glutaugen im Dunkeln, Landung, Gebrüll mit Ringen, Titelkarte.
 // Phase 1 am Boden: Biss, Feuerstrahl (Säulen schützen), Schwanzhieb. Nur der Kopf ist verwundbar.
 // Phase 2 in der Luft: Überflüge mit Feuerbrocken, Tiefflug (nur Ducken hilft), Windstoß, Sturzflug (danach liegt der Kopf am Boden).
@@ -4493,7 +4774,7 @@ function updateDrache() {
       if (t > 230 && t < 300) { drAim(30, -62, -0.65, 0.75, 0.12); if (t === 236) drRoar(); }
       else if (t >= 300) drHeadRest();
       if (t > 230) B.eyes = 1;
-      if (t === 260) { Game.titel = { text: 'Ignivar', sub: 'der Aschedrache', t: 0 }; }
+      if (t === 260) { Game.titel = { text: 'Kira', sub: 'die Aschedrachin', t: 0 }; }
       if (t > 380) { Game.dracheGesehen = true; drFightBegins(); }
       break;
     }
@@ -4663,7 +4944,7 @@ function updateDrache() {
       B.x = lerp(B.x, B.face > 0 ? B.ax0 + 6 : B.ax1 - 6, 0.05);
       drAim(34, -40, -0.3, 0.6, 0.1);
       if (B.t === 12) { Sfx.dragonRoar(); FX.shake = 4; }
-      if (B.t === 14 && !Game.toldSwoop) { Game.toldSwoop = true; toast('Er fliegt ganz tief heran! Duck dich (↓, Handy: ▼).', 3200); }
+      if (B.t === 14 && !Game.toldSwoop) { Game.toldSwoop = true; toast('Sie fliegt ganz tief heran! Duck dich (↓, Handy: ▼).', 3200); }
       if (B.t > (ph === 2 ? 56 : 70)) { drGo('swoop'); Sfx.lunge(); }
       break;
     case 'swoop': {   // gleitet knapp über den Boden durch die ganze Halle
@@ -4732,9 +5013,9 @@ function updateDrache() {
 function drFightBegins() {
   Game.cine = false; Game.titel = null;
   Musik.play('drache');
-  bossHud('Ignivar', 3);
+  bossHud('Kira', 3);
   drGo('walk'); Boss.cd = 50;
-  toast('Nur sein Kopf ist verwundbar. Hinter den Säulen schützt dich der Stein.', 3600);
+  toast('Nur ihr Kopf ist verwundbar. Hinter den Säulen schützt dich der Stein.', 3600);
 }
 function drSwoopStart() {
   const B = Boss;
@@ -4819,8 +5100,8 @@ function drNextPhase() {
   B.phase++; Flammen.length = 0; B.glow = 0;
   // ein Apfel als Belohnung
   Level.pickups.push({ kind: 'heal', x: (B.ax0 + B.ax1) / 2 + rnd(-60, 60), y: B.floor - 40, taken: false, bossDrop: true });
-  if (B.phase === 1) { drGo('roarPhase'); toast('Ignivar breitet die Flügel aus!', 2600); }
-  else { drGo(B.alt > 0 ? 'crash' : 'roarPhase'); toast('Jetzt tobt er! Pass auf die Decke auf.', 2600); }
+  if (B.phase === 1) { drGo('roarPhase'); toast('Kira breitet die Flügel aus!', 2600); }
+  else { drGo(B.alt > 0 ? 'crash' : 'roarPhase'); toast('Jetzt tobt sie! Pass auf die Decke auf.', 2600); }
 }
 function drDie() {
   const B = Boss;
@@ -4854,7 +5135,7 @@ function drDyingStep() {
     B.coins = []; for (let i = 0; i < 70; i++) B.coins.push({ x: B.x + rnd(-20, 20), y: B.floor - rnd(15, 30), vx: rnd(-2.6, 2.6), vy: rnd(-5, -2), s: rnd(0, 6) });
     Level.lockIn = false; makeBgMask(); Game.camLock = null;
     Sfx.bossDie();
-    toast('Ignivar ist zu Stein geworden! Das Tor ist offen.', 4000);
+    toast('Kira ist zu Stein geworden! Das Tor ist offen.', 4000);
   }
 }
 
@@ -4895,201 +5176,279 @@ function drawDrache(g) {
   if (Game.titel) drawTitel(g);
 }
 
+// Kira: rote Schuppen, sandfarbene Bauchplatten, Flughaut, Knochenhörner, goldene Glutaugen.
+// Beim Versteinern mischen alle Farben zu Grau (B.stone 0..1).
+const KF = { scale: '172,46,42', dark: '92,24,32', belly: '230,192,128', memb: '200,86,60', bone: '238,224,192', claw: '60,46,44', mouth: '110,20,24', eye: '255,196,60', stone: '150,148,145' };
+const kc = (c, B) => B.stone > 0 ? mische(c, KF.stone, B.stone) : c;
+function kSchuppen(g, pts, B, r, sp = 3.2, a = 0.5) {
+  const b = rahmen(pts);
+  g.save(); pfad(g, pts); g.clip();
+  g.beginPath();
+  for (let y = b.y0, row = 0; y < b.y1 + sp; y += sp * 0.7, row++)
+    for (let x = b.x0 + (row % 2) * sp / 2; x < b.x1 + sp; x += sp) { g.moveTo(x - sp / 2, y); g.arc(x, y, sp / 2, Math.PI, 0, true); }
+  g.lineWidth = 0.22; g.strokeStyle = `rgba(${kc(KF.dark, B)},${a})`; g.stroke();
+  g.restore();
+}
 function drawDragonBody(g, B) {
   const f = B.face, r = srand(Math.floor(Game.t / 5) * 173 + 11);
-  const stone = B.stone;
-  const a = B.flash > 0 && (B.flash >> 1) % 2 ? 0.4 : 0.92;
-  const o = (w, al = a, passes = 1) => ({ w, a: al, jit: 0.12 + stone * 0.2, over: 0.2, passes, rng: r });
-  const W = drW;
+  const stone = B.stone, live = 1 - stone;
+  const flash = B.flash > 0 && (B.flash >> 1) % 2;
+  const W = drW, C = c => kc(c, B);
   const fly = B.alt > 2, br = Math.sin(B.t * 0.06) * 1.2;
   g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
-  // Flügel hinten (heller)
-  drawWing(g, B, -1, o, a * 0.55);
-  // Schwanz: Kette mit Welle, am Ende eine Spitze
+  const old = g.globalAlpha; if (flash) g.globalAlpha = old * 0.45;
+  // Hitze-Schein hinter ihr
+  if (live > 0.1 && !fly) leuchten(g, B.x, B.y - B.alt - 20, 60, '230,90,40', 0.1 * live);
+  // Flügel hinten (dunkler)
+  drawWing(g, B, -1, r);
+  // Schwanz
   const tail = [];
   for (let i = 0; i <= 12; i++) {
     const s = i / 12, wave = Math.sin(B.t * 0.07 - s * 3) * 3 * s;
     const lift = B.tailUp * Math.sin(s * Math.PI * 0.9) * 26 * s;
     tail.push([-22 - s * 62, -20 + s * 16 + wave - lift + (fly ? -s * 6 : 0)]);
   }
-  const tw = i => 6 * (1 - i / 12) + 0.6;
+  const tw = i => 6.4 * (1 - i / 12) + 0.7;
   const tTop = tail.map((p, i) => W(p[0], p[1] - tw(i))), tBot = tail.map((p, i) => W(p[0], p[1] + tw(i) * 0.7));
-  fillPoly(g, [...tTop, ...tBot.reverse()]); sketchPoly(g, tTop, o(0.55)); sketchPoly(g, tBot, o(0.5));
-  for (let i = 1; i < 11; i += 2) { const p = tail[i]; sketchPoly(g, [W(p[0] + 1.5, p[1] - tw(i)), W(p[0], p[1] - tw(i) - 2.5), W(p[0] - 1.5, p[1] - tw(i))], o(0.35)); }
-  const tip = tail[12], tp = tail[11];
-  const sp = [W(tip[0] + 1, tip[1] - 1), W(tip[0] - 4, tip[1] - 5), W(tip[0] - 7, tip[1]), W(tip[0] - 4, tip[1] + 4), W(tip[0] + 1, tip[1] + 1)];
-  fillPoly(g, sp); sketchPoly(g, [...sp, sp[0]], o(0.5)); void tp;
-  // Beine hinten (heller)
-  drawDragonLeg(g, B, -14, Math.PI, a * 0.55, o, fly);
-  drawDragonLeg(g, B, 13, 0, a * 0.55, o, fly);
+  for (let i = 1; i < 12; i += 2) { const p = tail[i], h = 3 + (1 - i / 12) * 2; const sp = [W(p[0] + 1.8, p[1] - tw(i) + 0.4), W(p[0] - 0.6, p[1] - tw(i) - h), W(p[0] - 1.8, p[1] - tw(i) + 0.4)]; flaeche(g, sp, C(KF.bone), 0.95, 0.25); umriss(g, sp, 0.3, 0.9, r, null, 1); }
+  const tailPoly = [...tTop, ...tBot.slice().reverse()];
+  flaeche(g, tailPoly, C(KF.scale), 0.9, 0.45);
+  const tBelly = [...tail.map((p, i) => W(p[0], p[1] + tw(i) * 0.15)), ...tBot.slice().reverse()];
+  flaeche(g, tBelly, C(KF.belly), 0.85, 0.2);
+  for (let i = 1; i < 12; i++) linie(g, ...W(tail[i][0], tail[i][1] + tw(i) * 0.15), ...tBot[i], 0.22, 0.55, r, C(KF.dark));
+  kSchuppen(g, [...tTop, ...tail.map((p, i) => W(p[0], p[1] + tw(i) * 0.15)).reverse()], B, r, 2.6, 0.4);
+  umriss(g, tTop, 0.55, 0.95, r); umriss(g, tBot, 0.5, 0.95, r);
+  // Schwanzspitze: Pfeilblatt
+  const tip = tail[12];
+  const sp = [W(tip[0] + 1.5, tip[1] - 1), W(tip[0] - 1, tip[1] - 3), W(tip[0] - 3, tip[1] - 6.5), W(tip[0] - 5.5, tip[1] - 3), W(tip[0] - 11, tip[1]), W(tip[0] - 5.5, tip[1] + 3), W(tip[0] - 3, tip[1] + 6), W(tip[0] - 1, tip[1] + 2.6), W(tip[0] + 1.5, tip[1] + 1), W(tip[0] + 1.5, tip[1] - 1)];
+  flaeche(g, sp, C(KF.dark), 0.9, 0.3); umriss(g, sp, 0.5, 0.95, r);
+  // Beine hinten (im Schatten)
+  drawDragonLeg(g, B, -14, Math.PI, true, fly, r);
+  drawDragonLeg(g, B, 13, 0, true, fly, r);
   // Rumpf
-  const body = []; for (let i = 0; i <= 20; i++) { const an = i / 20 * Math.PI * 2; body.push(W(Math.cos(an) * 26 - 1, -21 + Math.sin(an) * (an > Math.PI ? 13 + br * 0.3 : 10))); }
-  fillPoly(g, body); sketchPoly(g, body, o(0.65, a, 2));
-  // Bauchplatten
-  for (let i = -3; i <= 3; i++) sketchLine(g, ...W(i * 6, -15), ...W(i * 6 + 1.5, -11.5), o(0.3, a * 0.7));
-  sketchPoly(g, Array.from({ length: 9 }, (_, i) => W(-20 + i * 5, -12.5 + Math.abs(i - 4) * 0.4)), o(0.35, a * 0.7));
-  // Rückenzacken
-  for (let i = 0; i < 7; i++) { const x = -18 + i * 6, y = -32 - Math.sin((i + 1) / 8 * Math.PI) * 1.5; sketchPoly(g, [W(x - 2, y + 1.5), W(x + 0.5, y - 3.5 - (i % 2)), W(x + 2.5, y + 1.5)], o(0.4)); }
-  // Schuppen-Schraffur
-  hatchIn(g, body.filter((q, i) => i > 10), 1.3, 1, r, a * 0.45);   // Schuppen auf dem Rücken
-  hatchIn(g, tTop.concat(tBot.slice()), 1.6, -1, r, a * 0.3);
+  const body = []; for (let i = 0; i < 24; i++) { const an = i / 24 * Math.PI * 2; body.push(W(Math.cos(an) * 26 - 1, -21 + Math.sin(an) * (an > Math.PI ? 13 + br * 0.3 : 10.5))); }
+  body.push(body[0]);
+  // Rückenzacken (hinter dem Rumpf)
+  for (let i = 0; i < 7; i++) {
+    const x = -18 + i * 6, y = -32.5 - Math.sin((i + 1) / 8 * Math.PI) * 1.5, h = 4.5 + (i % 2) * 1.5 + Math.sin((i + 1) / 8 * Math.PI) * 2;
+    const z = [W(x - 2.6, y + 2), W(x + 0.2, y - h), W(x + 2.8, y + 2)];
+    flaeche(g, z, C(KF.bone), 0.95, 0.35); umriss(g, z, 0.35, 0.95, r, null, 1);
+  }
+  flaeche(g, body, C(KF.scale), 0.9, 0.5, 0.3);
+  kSchuppen(g, body, B, r, 3.2, 0.45);
+  // Bauch: helle Platten unten
+  const bel = kurve([W(-22, -17), W(-10, -12.6), W(4, -11.6), W(18, -13.4), W(24, -17.5), W(14, -11), W(0, -10.2), W(-14, -11.4)], true, 3);
+  flaeche(g, bel, C(KF.belly), 0.88, 0.3);
+  for (let i = -3; i <= 3; i++) linie(g, ...W(i * 6, -12.4 + Math.abs(i) * 0.2), ...W(i * 6 + 1, -10.4), 0.25, 0.6, r, C(KF.dark));
+  schraffur(g, body.filter((q, i) => i > 13), 1.2, 1, r, C(KF.dark), 0.35);
+  glanz(g, ...W(-4, -28), 10, 0.14 * live + 0.05);
+  umriss(g, body, 0.65, 0.95, r);
   // Brust glüht vor dem Feuer
-  if (B.glow > 0.02) {
+  if (B.glow > 0.02 && live > 0) {
     const c = W(16, -20);
-    const gr = g.createRadialGradient(c[0], c[1], 1, c[0], c[1], 14);
-    gr.addColorStop(0, `rgba(${GLUT_INK},${0.55 * B.glow})`); gr.addColorStop(1, `rgba(${GLUT_INK},0)`);
-    g.fillStyle = gr; g.beginPath(); g.arc(c[0], c[1], 14, 0, Math.PI * 2); g.fill();
+    leuchten(g, c[0], c[1], 16, '255,150,40', 0.7 * B.glow * live);
+    leuchten(g, c[0], c[1], 6, '255,230,140', 0.6 * B.glow * live);
   }
   // Beine vorn
-  drawDragonLeg(g, B, -10, 0, a, o, fly);
-  drawDragonLeg(g, B, 17, Math.PI, a, o, fly);
-  // Hals: Kette vom Ansatz zum Kopf
+  drawDragonLeg(g, B, -10, 0, false, fly, r);
+  drawDragonLeg(g, B, 17, Math.PI, false, fly, r);
+  // Hals
   const h = B.head, nb = [18, -28], ctl = [nb[0] + 12, Math.min(nb[1], h.y) - 10];
   const neck = [];
   for (let i = 0; i <= 10; i++) { const s = i / 10, q = 1 - s; neck.push([q * q * nb[0] + 2 * q * s * ctl[0] + s * s * (h.x - 4), q * q * nb[1] + 2 * q * s * ctl[1] + s * s * h.y]); }
-  const nw = i => 7 - i * 0.35;
-  const nTop = [], nBot = [];
+  const nw = i => 7.4 - i * 0.36;
+  const nTop = [], nBot = [], nMid = [];
   for (let i = 0; i <= 10; i++) {
     const p = neck[i], q = neck[Math.min(10, i + 1)], pp = neck[Math.max(0, i - 1)];
     let dx = q[0] - pp[0], dy = q[1] - pp[1]; const L = Math.hypot(dx, dy) || 1; dx /= L; dy /= L;
     nTop.push(W(p[0] + dy * nw(i), p[1] - dx * nw(i))); nBot.push(W(p[0] - dy * nw(i), p[1] + dx * nw(i)));
+    nMid.push(W(p[0] - dy * nw(i) * 0.3, p[1] + dx * nw(i) * 0.3));
   }
-  fillPoly(g, [...nTop, ...nBot.slice().reverse()]); sketchPoly(g, nTop, o(0.55)); sketchPoly(g, nBot, o(0.5));
-  for (let i = 1; i < 10; i++) sketchLine(g, ...nBot[i], ...[(nBot[i][0] * 2 + nTop[i][0]) / 3, (nBot[i][1] * 2 + nTop[i][1]) / 3], o(0.25, a * 0.6));
-  for (let i = 1; i < 10; i += 2) { const t0 = nTop[i], t1 = nTop[i + 1] || nTop[i]; sketchPoly(g, [t0, [(t0[0] + t1[0]) / 2 - f * 0.5, (t0[1] + t1[1]) / 2 - 3], t1], o(0.35)); }
+  for (let i = 1; i < 10; i += 2) { const t0 = nTop[i], t1 = nTop[i + 1] || nTop[i]; const z = [t0, [(t0[0] + t1[0]) / 2 - f * 0.8, (t0[1] + t1[1]) / 2 - 3.6], t1]; flaeche(g, z, C(KF.bone), 0.95, 0.25); umriss(g, z, 0.3, 0.9, r, null, 1); }
+  const neckPoly = [...nTop, ...nBot.slice().reverse()];
+  flaeche(g, neckPoly, C(KF.scale), 0.9, 0.4);
+  kSchuppen(g, [...nTop, ...nMid.slice().reverse()], B, r, 2.8, 0.45);
+  flaeche(g, [...nMid, ...nBot.slice().reverse()], C(KF.belly), 0.88, 0.2);
+  for (let i = 1; i < 10; i++) linie(g, ...nBot[i], ...nMid[i], 0.25, 0.6, r, C(KF.dark));
+  umriss(g, nTop, 0.55, 0.95, r); umriss(g, nBot, 0.5, 0.95, r);
   // Kopf
-  drawDragonHead(g, B, o, a);
+  drawDragonHead(g, B, r);
   // Flügel vorn
-  drawWing(g, B, 1, o, a);
-  // Stein: graue Schraffur und Risse
+  drawWing(g, B, 1, r);
+  // Stein: Schraffur und Risse
   if (stone > 0) {
-    hatchIn(g, body, 0.9, -1, r, stone * 0.7, 0.3);
-    hatchIn(g, [...nTop, ...nBot.slice().reverse()], 0.9, -1, r, stone * 0.7, 0.3);
+    schraffur(g, body, 0.9, -1, r, '90,88,86', stone * 0.5, 0.3);
+    schraffur(g, neckPoly, 0.9, -1, r, '90,88,86', stone * 0.5, 0.3);
     const rr = srand(99);
-    for (let i = 0; i < Math.floor(stone * 10); i++) {
+    for (let i = 0; i < Math.floor(stone * 12); i++) {
       let x = B.x + (rr() - 0.5) * 50, y = B.y - B.alt - 10 - rr() * 26; const pts = [[x, y]];
       for (let k = 0; k < 4; k++) { x += (rr() - 0.5) * 8; y += (rr() - 0.5) * 8; pts.push([x, y]); }
-      sketchPoly(g, pts, { w: 0.4, a: 0.8, jit: 0.05, over: 0, passes: 1, rng: rr });
+      sketchPoly(g, pts, { w: 0.45, a: 0.85, jit: 0.05, over: 0, passes: 1, rng: rr });
     }
   }
+  g.globalAlpha = old;
   g.restore();
 }
 
-function drawDragonLeg(g, B, lx, ph, al, o, fly) {
-  const W = drW, s = Math.sin(B.walkPh + ph), c = Math.max(0, Math.cos(B.walkPh + ph));
-  if (fly) {   // angezogen
-    const hip = W(lx, -14), knee = W(lx + 6, -8), foot = W(lx - 2, -4);
-    sketchPoly(g, [hip, knee, foot], o(2.4, al)); sketchPoly(g, [hip, knee, foot], o(0.5, al));
-    for (const k of [-1, 0, 1]) sketchLine(g, ...foot, foot[0] + B.face * (2 + k), foot[1] + 2.5 + k, o(0.35, al));
-    return;
+function drawDragonLeg(g, B, lx, ph, hinten, fly, r) {
+  const W = drW, s = Math.sin(B.walkPh + ph), c = Math.max(0, Math.cos(B.walkPh + ph)), f = B.face;
+  const col = kc(hinten ? KF.dark : KF.scale, B);
+  let hip, knee, foot;
+  if (fly) { hip = [lx, -14]; knee = [lx + 6, -8]; foot = [lx - 2, -4]; }
+  else { hip = [lx, -16]; knee = [lx + 4 + s * 3, -8 - c * 2]; foot = [lx + s * 6, -c * 3]; }
+  const wd = hinten ? 4.2 : 4.8;
+  const leg = kurve([W(hip[0] - wd, hip[1] - 2), W(knee[0] - 3.2, knee[1]), W(foot[0] - 2.6, foot[1] - 2), W(foot[0] - 2.8, foot[1]), W(foot[0] + 3.4, foot[1]), W(foot[0] + 2.2, foot[1] - 2.2), W(knee[0] + 3.2, knee[1] + 0.4), W(hip[0] + wd, hip[1] - 2)], true, 3);
+  flaeche(g, leg, col, 0.9, 0.45);
+  if (!hinten) kSchuppen(g, leg, B, r, 2.4, 0.35);
+  umriss(g, leg, 0.5, 0.95, r);
+  // Krallen
+  for (const k of [0, 1, 2]) {
+    const bx = foot[0] + 1.6 + k * 1.4, by = foot[1] - (fly ? 0 : 0.4);
+    const cl = fly ? [W(foot[0] - 1 + k * 1.2, foot[1]), W(foot[0] + k * 1.2 + 0.4, foot[1] + 3), W(foot[0] + 0.6 + k * 1.2, foot[1])]
+      : [W(bx - 0.6, by), W(bx + 1.8, by + 0.4), W(bx + 0.6, by + 0.5)];
+    flaeche(g, cl, kc(KF.bone, B), 0.95, 0.2); umriss(g, cl, 0.25, 0.9, r, null, 1);
   }
-  const hip = W(lx, -16), knee = W(lx + 4 + s * 3, -8 - c * 2), foot = W(lx + s * 6, -c * 3);
-  const leg = [[hip[0] - 4, hip[1]], [knee[0] - 3, knee[1]], [foot[0] - 2.5, foot[1] - 1], [foot[0] - 2.5, foot[1]], [foot[0] + 2.5, foot[1]], [knee[0] + 3, knee[1]], [hip[0] + 4, hip[1]]];
-  fillPoly(g, leg); sketchPoly(g, leg, o(0.55, al));
-  for (const k of [0, 1, 2]) sketchPoly(g, [[foot[0] + B.face * (1 + k * 1.5), foot[1]], [foot[0] + B.face * (2.5 + k * 1.6), foot[1] - 0.2], [foot[0] + B.face * (3.4 + k * 1.6), foot[1] + 0.6]], o(0.35, al));
+  void f;
 }
 
-function drawDragonHead(g, B, o, a) {
+function drawDragonHead(g, B, r) {
   const h = B.head, jaw = h.jaw * 0.6, H = (u, v) => drHeadPt(u, v), J = (u, v) => drHeadPt(u, v, jaw);
-  // Unterkiefer (dreht um das Gelenk)
-  const low = [J(-4, 1.5), J(6, 2), J(13, 2.2), J(12, 4), J(4, 5.2), J(-3, 4.8)];
-  fillPoly(g, low); sketchPoly(g, [...low, low[0]], o(0.5));
-  for (let i = 0; i < 4; i++) sketchPoly(g, [J(4 + i * 2.4, 2), J(5 + i * 2.4, 0.4), J(6 + i * 2.4, 2)], o(0.3));
-  // Feuer im Maul
-  if (h.jaw > 0.3 && (B.glow > 0.1 || B.state === 'breath')) {
-    const m = H(9, 1.8);
-    g.beginPath(); g.arc(m[0], m[1], 2 + h.jaw * 1.5, 0, Math.PI * 2); g.fillStyle = `rgba(${GLUT_INK},0.5)`; g.fill();
+  const C = c => kc(c, B), live = 1 - B.stone;
+  // Hörner hinten (zwei, geschwungen)
+  for (const [u, v, du, dv, wv] of [[-1, -5.2, -9, -10, 2.4], [-4, -4.5, -13, -6.5, 2.8]]) {
+    const p = kurve([H(u - wv, v + 0.8), H(u + du * 0.5 - 0.6, v + dv * 0.5 - 1.6), H(u + du, v + dv), H(u + du * 0.5 + 1.6, v + dv * 0.5 + 0.6), H(u + wv * 1.8, v + 0.6)], true, 3);
+    flaeche(g, p, C(KF.bone), 0.95, 0.35); umriss(g, p, 0.45, 0.95, r);
+    for (let k = 1; k < 4; k++) { const a = H(u + du * k / 4.5, v + dv * k / 4.5 - 0.6), b = H(u + du * k / 4.5 + 1.3, v + dv * k / 4.5 + 0.2); linie(g, a[0], a[1], b[0], b[1], 0.22, 0.6, r); }
   }
+  // Wangenzacken
+  for (let k = 0; k < 3; k++) { const z = [H(-5 + k * 1.2, 1.4), H(-9.5 + k * 0.8, 2.8 + k * 1.4), H(-4.4 + k * 1.4, 3.2)]; flaeche(g, z, C(KF.dark), 0.9, 0.2); umriss(g, z, 0.3, 0.9, r, null, 1); }
+  // Maul innen
+  const mouth = [H(-2, 1.6), H(13, 1.4), J(13, 2.2), J(-2, 2)];
+  pfad(g, mouth); g.fillStyle = `rgba(${C(KF.mouth)},0.95)`; g.fill();
+  if (h.jaw > 0.3 && (B.glow > 0.1 || B.state === 'breath') && live > 0) {
+    const m = H(8, 2);
+    leuchten(g, m[0], m[1], 6 + h.jaw * 4, '255,170,50', 0.85 * live);
+    leuchten(g, m[0], m[1], 2.5 + h.jaw, '255,240,170', 0.9 * live);
+  }
+  // Unterkiefer
+  const low = kurve([J(-4, 1.5), J(6, 2), J(13, 2.2), J(12.4, 3.8), J(4, 5.2), J(-3, 4.8)], true, 3);
+  for (let i = 0; i < 4; i++) zahn(g, J(4.2 + i * 2.3, 2.1), J(5 + i * 2.3, 0.2), J(5.8 + i * 2.3, 2.1), r);
+  flaeche(g, low, C(KF.scale), 0.9, 0.4);
+  const lowB = kurve([J(-2, 4.2), J(4, 4.9), J(11, 3.6), J(12, 3.4), J(4, 4)], true, 3);
+  flaeche(g, lowB, C(KF.belly), 0.85, 0.15);
+  umriss(g, low, 0.5, 0.95, r);
   // Oberkopf mit langer Schnauze
-  const top = [H(-6, 1.5), H(-6, -3), H(-2, -5.5), H(4, -4.5), H(9, -3), H(13.5, -1.6), H(14.5, 0.4), H(13, 1.6), H(4, 1.6)];
-  fillPoly(g, top); sketchPoly(g, [...top, top[0]], o(0.55, a, 2));
-  for (let i = 0; i < 4; i++) sketchPoly(g, [H(5 + i * 2.4, 1.4), H(6 + i * 2.4, 3.1), H(7 + i * 2.4, 1.4)], o(0.3));
-  // Nüstern und Rauch
-  sketchCircle(g, ...H(12.5, -1), 0.5, o(0.3));
-  if (Game.t % 20 < 2 && !B.stone) { const n = H(13, -1.5); FX.add(n[0], n[1], B.face * 0.3, -0.4, 26, 0.3, -0.005, 0.97); }
-  // Hörner, Stacheln, Kamm
-  for (const [u, v, du, dv] of [[-4, -4.5, -12, -7], [-1, -5.2, -8, -10]]) { const p = [H(u, v), H(u + du * 0.5, v + dv * 0.5 - 1), H(u + du, v + dv), H(u + 3, v + 0.5)]; fillPoly(g, p); sketchPoly(g, [...p, p[0]], o(0.45)); }
-  sketchPoly(g, [H(-6, 1), H(-9, 3), H(-5.5, 3.5)], o(0.4));
-  // Auge: glüht
+  const top = kurve([H(-6, 1.5), H(-6.2, -3), H(-2, -5.6), H(4, -4.8), H(9, -3.2), H(13.5, -1.8), H(14.8, 0.3), H(13, 1.6), H(4, 1.6)], true, 3);
+  for (let i = 0; i < 4; i++) zahn(g, H(5 + i * 2.4, 1.4), H(6 + i * 2.4, 3.3), H(7 + i * 2.4, 1.4), r);
+  zahn(g, H(11.6, 1.2), H(12.4, 4), H(13.2, 1.2), r);   // Fangzahn
+  flaeche(g, top, C(KF.scale), 0.92, 0.35, 0.5);
+  kSchuppen(g, top, B, r, 2.2, 0.35);
+  glanz(g, ...H(6, -3.4), 3.5, 0.3 * live + 0.1);
+  umriss(g, top, 0.55, 0.95, r);
+  // Nasenhöcker und Nüster
+  const nh = [H(11, -2.4), H(12.4, -4), H(13.4, -2)]; flaeche(g, nh, C(KF.bone), 0.95, 0.2); umriss(g, nh, 0.3, 0.9, r, null, 1);
+  punkt(g, ...H(13.4, -0.6), 0.55, C(DUNKEL));
+  if (Game.t % 20 < 2 && !B.stone) { const n = H(13.4, -1); FX.add(n[0], n[1], B.face * 0.3, -0.4, 26, 0.3, -0.005, 0.97); }
+  // Auge: glüht gold, Schlitzpupille
   const e = H(3, -2.6);
-  const glow = B.stone ? 0 : 0.85;
-  g.beginPath(); g.ellipse(e[0], e[1], 1.8, 0.9, h.a, 0, Math.PI * 2); g.fillStyle = `rgba(${GLUT_INK},${glow})`; g.fill();
-  sketchPoly(g, [H(1, -2.4), H(3, -3.6), H(5.2, -2.6)], o(0.35));
-  g.beginPath(); g.ellipse(e[0], e[1], 0.35, 0.85, 0, 0, Math.PI * 2); g.fillStyle = ink(0.95); g.fill();
-  sketchLine(g, ...H(0.5, -4.2), ...H(5.5, -3.6), o(0.45));   // Braue
+  if (live > 0.05) leuchten(g, e[0], e[1], 4.5, KF.eye, 0.6 * live);
+  g.beginPath(); g.ellipse(e[0], e[1], 1.9, 1.05, h.a, 0, Math.PI * 2);
+  g.fillStyle = live > 0.05 ? `rgba(${mische('255,224,120', KF.stone, B.stone)},0.98)` : `rgba(${KF.stone},0.9)`; g.fill();
+  if (live > 0.05) { g.beginPath(); g.ellipse(e[0], e[1], 0.38, 0.95, h.a, 0, Math.PI * 2); g.fillStyle = `rgba(${DUNKEL},0.95)`; g.fill(); glanz(g, e[0] - 0.5, e[1] - 0.4, 0.6, 0.9); }
+  umriss(g, [H(1, -2.2), H(3, -3.7), H(5.3, -2.6)], 0.35, 0.95, r, null, 1);
+  umriss(g, [H(0.2, -4.4), H(3, -4.6), H(5.8, -3.6)], 0.8, 0.95, r, C(KF.dark), 1);   // Braue
 }
 
-function drawWing(g, B, side, o, al) {
+function drawWing(g, B, side, r) {
   const W = drW, open = B.wing, fl = B.flapV > 0 ? Math.sin(B.flap) : 0;
+  const C = c => kc(c, B);
   const sh = [side > 0 ? 4 : -2, -31];
-  // gefaltet: eng am Rücken; offen: weit nach oben, mit Flügelschlag
   const up = lerp(0.2, 1, open) * (1 + fl * 0.35), back = side > 0 ? 0 : 4;
   const elbow = [sh[0] - 10 - back, sh[1] - lerp(6, 26, open) * up + (side < 0 ? 4 : 0)];
   const tip = [sh[0] + lerp(-30, 10, open) - back, sh[1] - lerp(4, 58, open) * up];
   const fingers = [0, 1, 2].map(k => [elbow[0] - lerp(18, 34, open) + k * lerp(4, 10, open) - back, sh[1] + lerp(-2, 4, open) + k * 3 - fl * 6 * open]);
-  const memb = [W(...sh), W(...elbow), W(...tip)];
-  for (const fp of [...fingers].reverse()) memb.push(W(...fp));
-  memb.push(W(sh[0] - 18, sh[1] + 6));
-  g.globalAlpha = side > 0 ? 0.45 : 0.8; fillPoly(g, memb); g.globalAlpha = 1;   // Flughaut halb durchsichtig
-  sketchPoly(g, [W(...sh), W(...elbow), W(...tip)], o(0.7, al));
-  for (const fp of fingers) sketchLine(g, ...W(...elbow), ...W(...fp), o(0.4, al));
-  // Haut zwischen den Fingern: Bögen
-  const pts = [W(...tip), ...fingers.map(fp => W(...fp)), W(sh[0] - 18, sh[1] + 6)];
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p = pts[i], q = pts[i + 1], mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2 - 2.5;
-    sketchPoly(g, [p, [mx, my], q], o(0.4, al));
+  const base = [sh[0] - 18, sh[1] + 6];
+  // Flughaut mit Bögen zwischen den Fingern (Bogen zieht zum Ellbogen hin)
+  const edge = [tip, ...fingers, base];
+  const memb = [W(...sh), W(...elbow)];
+  for (let i = 0; i < edge.length - 1; i++) {
+    const p = edge[i], q = edge[i + 1], mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+    const dx = elbow[0] - mx, dy = elbow[1] - my, L = Math.hypot(dx, dy) || 1, k = Math.min(4, L * 0.18);
+    memb.push(W(...p), W(mx + dx / L * k, my + dy / L * k));
   }
-  sketchPoly(g, [W(tip[0], tip[1]), W(tip[0] - 1, tip[1] - 3), W(tip[0] + 1, tip[1] - 1)], o(0.4, al));
+  memb.push(W(...base));
+  const mp = kurve(memb, true, 2);
+  const old = g.globalAlpha;
+  pfad(g, mp); g.fillStyle = PAPER_FILL; g.globalAlpha = old * (side > 0 ? 0.55 : 0.9); g.fill();
+  g.globalAlpha = old * (side > 0 ? 0.62 : 0.85);
+  pfad(g, mp); g.fillStyle = `rgba(${C(side > 0 ? KF.memb : KF.dark)},0.75)`; g.fill();
+  // Adern
+  g.globalAlpha = old * (side > 0 ? 0.7 : 0.6);
+  for (const fp of fingers) { const m = [(elbow[0] + fp[0]) / 2, (elbow[1] + fp[1]) / 2 + 2]; umriss(g, kurve([W(...elbow), W(m[0] - 2, m[1] + 3), W(fp[0], fp[1] + 4)]), 0.2, 0.5, r, C(KF.dark), 1); }
+  g.globalAlpha = old * (side > 0 ? 1 : 0.75);
+  umriss(g, mp, 0.4, 0.85, r, null, 1);
+  // Knochen
+  const arm = [W(...sh), W(...elbow), W(...tip)];
+  linie(g, ...arm[0], ...arm[1], 1.6, 0.95, r, C(KF.dark)); linie(g, ...arm[1], ...arm[2], 1.2, 0.95, r, C(KF.dark));
+  umriss(g, arm, 0.45, 0.95, r, null, 1);
+  for (const fp of fingers) linie(g, ...W(...elbow), ...W(...fp), 0.55, 0.9, r, C(KF.dark));
+  // Daumenkralle am Ellbogen, Spitze oben
+  const tk = [W(elbow[0] - 0.8, elbow[1]), W(elbow[0] + 1.6, elbow[1] - 3.2), W(elbow[0] + 1.2, elbow[1] + 0.4)];
+  flaeche(g, tk, C(KF.bone), 0.95, 0.2); umriss(g, tk, 0.3, 0.9, r, null, 1);
+  const tt = [W(tip[0] - 1, tip[1] + 0.6), W(tip[0] - 0.4, tip[1] - 3.4), W(tip[0] + 1.4, tip[1] + 0.2)];
+  flaeche(g, tt, C(KF.bone), 0.95, 0.2); umriss(g, tt, 0.3, 0.9, r, null, 1);
+  g.globalAlpha = old;
 }
 
 function drawFlammen(g) {
-  const old = inkCol;
   for (const f of Flammen) {
     const k = f.life / 50, r = srand((f.x | 0) * 7 + (Game.t >> 1));
-    inkCol = k > 0.6 ? GLUT_INK : FIRE_INK;
-    g.beginPath(); g.arc(f.x, f.y, f.r * 0.8, 0, Math.PI * 2); g.fillStyle = `rgba(${inkCol},${0.18 * k})`; g.fill();
-    sketchCircle(g, f.x, f.y, f.r, { w: 0.35, a: 0.75 * Math.min(1, k * 1.4), jit: 0.4, passes: 1, rng: r });
+    leuchten(g, f.x, f.y, f.r * 3, '255,140,40', 0.35 * Math.min(1, k * 1.4));
+    g.beginPath(); g.arc(f.x, f.y, f.r * 0.95, 0, Math.PI * 2); g.fillStyle = `rgba(230,90,30,${0.8 * Math.min(1, k * 1.4)})`; g.fill();
+    g.beginPath(); g.arc(f.x - 0.2, f.y - 0.2, f.r * 0.5, 0, Math.PI * 2); g.fillStyle = `rgba(255,225,120,${0.9 * Math.min(1, k * 1.4)})`; g.fill();
+    umriss(g, Array.from({ length: 7 }, (_, i) => [f.x + Math.cos(i / 6 * 6.283) * f.r, f.y + Math.sin(i / 6 * 6.283) * f.r]), 0.3, 0.6 * Math.min(1, k * 1.4), r, '150,40,20', 1);
   }
-  inkCol = old;
 }
 function drawInferno(g, B) {
-  const old = inkCol, warn = B.state === 'infernoWarn';
+  const warn = B.state === 'infernoWarn';
   const r = srand(Game.t >> 1);
   for (let x = B.ax0; x < B.ax1; x += 6) {
     if (solidPx(x, B.floor - 2)) continue;   // auf den Säulen nicht
     if (warn) {
-      if ((x / 6 + (Game.t >> 3)) % 3 === 0) { inkCol = FIRE_INK; sketchLine(g, x, B.floor - 0.5, x + 4, B.floor - 0.5, { w: 0.5, a: 0.3 + 0.5 * B.t / 100, jit: 0.2, over: 0, passes: 1, rng: r }); }
+      const k = 0.3 + 0.5 * B.t / 100;
+      if ((x / 6 + (Game.t >> 3)) % 3 === 0) { leuchten(g, x + 2, B.floor - 0.5, 5, '255,120,30', 0.5 * k); linie(g, x, B.floor - 0.5, x + 4, B.floor - 0.5, 0.5, k, r, FIRE_INK); }
       if (Math.random() < 0.02) FX.add(x, B.floor - 1, 0, -0.6, 24, 0.5, -0.01, 0.96, 'flick');
     } else {
       const hgt = 10 + Math.sin(x * 0.3 + Game.t * 0.4) * 5 + rnd(0, 6);
-      inkCol = (x / 6 | 0) % 2 ? FIRE_INK : GLUT_INK;
-      sketchPoly(g, [[x - 3, B.floor], [x - 1.5, B.floor - hgt * 0.6], [x, B.floor - hgt], [x + 1.5, B.floor - hgt * 0.5], [x + 3, B.floor]], { w: 0.45, a: 0.8, jit: 0.4, over: 0, passes: 1, rng: r });
+      drawFlamme(g, x, B.floor - hgt * 0.32, hgt * 0.42, r);
     }
   }
-  inkCol = old;
 }
 function drawRuins(g, B) {
   const r = srand(77), f = B.face;
-  // Steinhaufen, wo der Drache stand
-  const old = inkCol;
+  // Steinhaufen, wo die Drachin stand
   for (let i = 0; i < 14; i++) {
     const x = B.x + (r() - 0.5) * 70, s = 2 + r() * 4, y = B.floor - s * 0.7;
     const pts = []; for (let k = 0; k < 6; k++) { const an = k / 6 * Math.PI * 2 + r(); pts.push([x + Math.cos(an) * s, y + Math.sin(an) * s * 0.7]); }
-    fillPoly(g, pts); sketchPoly(g, [...pts, pts[0]], { w: 0.45, a: 0.8, jit: 0.1, over: 0.1, passes: 1, rng: r });
+    const pp = kurve(pts, true, 2);
+    flaeche(g, pp, KF.stone, 0.75, 0.45); umriss(g, pp, 0.45, 0.85, r, null, 1);
   }
   // der steinerne Kopf liegt obenauf
   const hx = B.x + f * 26, hy = B.floor - 6;
-  sketchPoly(g, [[hx - f * 6, hy + 4], [hx - f * 6, hy - 2], [hx, hy - 5], [hx + f * 12, hy - 1], [hx + f * 12, hy + 3], [hx - f * 6, hy + 4]], { w: 0.55, a: 0.85, jit: 0.1, over: 0.1, passes: 2, rng: r });
-  sketchPoly(g, [[hx - f * 4, hy - 3], [hx - f * 11, hy - 8], [hx - f * 2, hy - 4]], { w: 0.45, a: 0.85, jit: 0.1, over: 0, passes: 1, rng: r });
-  hatch(g, Math.min(hx - f * 6, hx + f * 12), hy - 3, 18, 6, 1.1, -1, r, 0.5);
+  const horn = kurve([[hx - f * 3.5, hy - 3], [hx - f * 8, hy - 6.5], [hx - f * 11, hy - 8.5], [hx - f * 6, hy - 5], [hx - f * 1.5, hy - 4.2]], true, 3);
+  flaeche(g, horn, '200,196,188', 0.85, 0.35); umriss(g, horn, 0.45, 0.85, r, null, 1);
+  const head = kurve([[hx - f * 6, hy + 4], [hx - f * 6, hy - 2], [hx, hy - 5], [hx + f * 12, hy - 1], [hx + f * 12.5, hy + 3]], true, 3);
+  flaeche(g, head, KF.stone, 0.8, 0.45);
+  schraffur(g, head, 1.1, -1, r, '90,88,86', 0.45);
+  umriss(g, head, 0.55, 0.85, r);
+  umriss(g, [[hx + f * 1, hy - 1.8], [hx + f * 3, hy - 2.8], [hx + f * 5, hy - 1.8]], 0.4, 0.85, r, null, 1);   // geschlossenes Auge
   // Gold
-  inkCol = GOLD_INK;
   for (const c of B.coins || []) {
     const w = Math.abs(Math.cos(Game.t * 0.15 + c.s)) * 1.5 + 0.3;
-    g.beginPath(); g.ellipse(c.x, c.y - 1.2, w, 1.5, 0, 0, Math.PI * 2); g.fillStyle = `rgba(${GOLD_INK},0.35)`; g.fill();
-    g.lineWidth = 0.35; g.strokeStyle = ink(0.9); g.stroke();
+    g.beginPath(); g.ellipse(c.x, c.y - 1.2, w, 1.5, 0, 0, Math.PI * 2); g.fillStyle = 'rgba(236,186,50,0.95)'; g.fill();
+    g.lineWidth = 0.3; g.strokeStyle = `rgba(140,96,20,0.95)`; g.stroke();
+    if (w > 1.2) glanz(g, c.x - 0.4, c.y - 1.7, 0.9, 0.8);
   }
-  inkCol = old;
 }
 // Titelkarte: groß in Handschrift, mit Unterstrich
 function drawTitel(g) {
@@ -5217,18 +5576,18 @@ const SZENEN = {
     nach: 'Sie wohnt hier? In der Mine?' },
   level15: { x: 74, weg: 'rennen', lines: [
     ['P', 'Willkommen in meiner Wohnung. Schuhe aus, bitte.'],
-    ['R', 'Hier wohnt ein Drache!'],
-    ['P', 'Ignivar ist mein Mitbewohner. Er zahlt pünktlich Miete.'],
+    ['R', 'Hier wohnt eine Drachin!'],
+    ['P', 'Kira ist meine Mitbewohnerin. Sie zahlt pünktlich Miete.'],
     ['R', 'Womit?'],
-    ['P', 'Mit Gold. Und er frisst jeden Ritter, der klingelt. Das spart mir die Ausreden.']],
+    ['P', 'Mit Gold. Und sie frisst jeden Ritter, der klingelt. Das spart mir die Ausreden.']],
     nach: 'Ich habe gar nicht geklingelt …' }
 };
 
 const ENDE_1 = [
-  ['R', 'Griselda! Der Drache ist besiegt. Jetzt müsst Ihr mich heiraten!'],
-  ['P', 'Moment. Ihr habt meinen Mitbewohner zu Stein gemacht.'],
+  ['R', 'Griselda! Die Drachin ist besiegt. Jetzt müsst Ihr mich heiraten!'],
+  ['P', 'Moment. Ihr habt meine Mitbewohnerin zu Stein gemacht.'],
   ['R', 'Ja! Für Euch!'],
-  ['P', 'Und sein ganzes Gold liegt jetzt herum. Ohne Besitzer.'],
+  ['P', 'Und ihr ganzes Gold liegt jetzt herum. Ohne Besitzer.'],
   ['R', 'Genau! Wir sind reich!'],
   ['P', 'Ich bin reich. Dann brauche ich Euch ja nicht mehr.'],
   ['R', 'Was ist das für ein Seil in Eurer Hand?']
@@ -5948,7 +6307,7 @@ const SONGS = {
     fill: 'ssssssss',
     hats: true
   },
-  // Kampf gegen Ignivar: wild, f-Moll, mit dramatischem Mittelteil
+  // Kampf gegen Kira: wild, f-Moll, mit dramatischem Mittelteil
   drache: {
     bpm: 176, lead: 'pulse12', arp: 'pulse25', echo: 0.16, bassPat: [0, 0, 12, 0, 0, 12, 1, 12],
     melody: `
@@ -6279,7 +6638,7 @@ function finishLevel() {
     overlay(`<h1>${def.name.split(' · ')[0]} geschafft!</h1>${stats}<p class="klein">Enter: weiter zu Level ${pos + 2}</p>`);
   } else if (pos === LEVEL_ORDER.length - 1) {
     Game.mode = 'end';
-    overlay(`<h1>Geschafft!</h1>${stats}<p>Der Ritter hat den Zerberus, den Ork Grakk und sogar den Drachen Ignivar besiegt. Alle fünfzehn Level sind geschafft!</p><p class="klein">Enter: zurück zum Anfang</p>`);
+    overlay(`<h1>Geschafft!</h1>${stats}<p>Der Ritter hat den Zerberus, den Ork Grakk und sogar die Drachin Kira besiegt. Alle fünfzehn Level sind geschafft!</p><p class="klein">Enter: zurück zum Anfang</p>`);
   } else {
     Game.mode = 'end';
     overlay(`<h1>Übungsgebiet geschafft!</h1>${stats}<p class="klein">Enter: zurück zum Anfang</p>`);

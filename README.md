@@ -1,6 +1,6 @@
 # Scribble Knight
 
-Ein Jump and Run im Browser, gezeichnet wie mit Bleistift auf Papier. Ein kleiner Blechritter läuft durch fünfzehn Level und kämpft unterwegs gegen den Zerberus, den Ork Grakk und am Ende gegen den Drachen Ignivar. Dabei trifft er immer wieder Prinzessin Griselda. Sie will ihn nicht heiraten und lässt sich jedes Mal etwas anderes einfallen, um ihn loszuwerden.
+Ein Jump and Run im Browser, gezeichnet wie mit Bleistift auf Papier. Ein kleiner Blechritter läuft durch fünfzehn Level und kämpft unterwegs gegen den Zerberus, den Ork Grakk und am Ende gegen die Drachin Kira. Dabei trifft er immer wieder Prinzessin Griselda. Sie will ihn nicht heiraten und lässt sich jedes Mal etwas anderes einfallen, um ihn loszuwerden.
 
 Spielen: https://dm-pkg.de/scribble-knight/
 
