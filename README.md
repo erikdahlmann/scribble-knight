@@ -1,6 +1,6 @@
 # Scribble Knight
 
-Ein Jump and Run im Browser, gezeichnet wie mit Bleistift auf Papier. Ein kleiner Blechritter läuft durch sechs Level und kämpft am Ende gegen den Zerberus.
+Ein Jump and Run im Browser, gezeichnet wie mit Bleistift auf Papier. Ein kleiner Blechritter läuft durch acht Level und kämpft unterwegs gegen den Zerberus.
 
 Spielen: https://dm-pkg.de/scribble-knight/
 
