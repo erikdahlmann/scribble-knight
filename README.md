@@ -6,4 +6,4 @@ Spielen: https://dm-pkg.de/scribble-knight/
 
 Steuerung am Computer: Pfeiltasten laufen, springen und ducken, Leertaste schlägt zu, Umschalt sprintet, Q wechselt die Waffe. Auf Handy und Tablet liegen links ◀ ▶ zum Laufen, ▼ zum Ducken und „Segel“ zum Gleiten, rechts ▲ zum Springen, X zum Zuschlagen und » zum Sprinten.
 
-Die Hintergrundbilder hat ChatGPT gezeichnet. Spiel, Figuren und Musik sind mit Claude entstanden.
+Die Hintergrundbilder und die Bleistiftzeichnungen der Figuren hat ChatGPT gemalt. Claude hat die Figuren in Teile zerschnitten und bewegt sie wie Gliederpuppen. Spiel und Musik sind mit Claude entstanden.
