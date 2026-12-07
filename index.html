@@ -38,7 +38,7 @@ body { display: flex; flex-direction: column; align-items: center; justify-conte
 #start .klein { margin-top: 18px; color: #77737e; animation: blink 1.4s steps(2) infinite; }
 @keyframes blink { 50% { opacity: .35; } }
 #tasten { margin: 8px 0 0; font-size: 13px; color: #77737e; text-align: center; }
-#uhr { position: absolute; top: 8px; right: 14px; padding: 1px 10px; font-size: 22px; color: #2a282e; display: none;
+#uhr { position: absolute; top: 40px; right: 14px; padding: 1px 10px; font-size: 22px; color: #2a282e; display: none;
   border: 1.5px solid #2a282e; border-radius: 6px 3px 7px 4px; background: rgba(247,245,239,.85); transform: rotate(1deg); }
 #uhr.an { display: block; }
 #uhr.knapp { color: #b3261e; border-color: #b3261e; animation: puls .5s steps(2) infinite; }
@@ -81,6 +81,19 @@ body.mobil #touch { display: block; position: fixed; inset: 0; z-index: 10; }
 #quer { position: fixed; inset: 0; z-index: 20; align-items: center; justify-content: center; text-align: center; padding: 30px; font-size: 26px; background: #f7f5ef; }
 #quer.an { display: flex; }
 
+#punkte { position: absolute; top: 10px; right: 14px; padding: 1px 10px; font-size: 18px; color: #2a282e; display: none; white-space: pre;
+  border: 1.5px solid #2a282e; border-radius: 4px 7px 3px 6px; background: rgba(247,245,239,.85); transform: rotate(-0.6deg); }
+#punkte.an { display: block; }
+#start .gross { font-size: 30px; margin: 6px 0 10px; color: #2a282e; }
+#start .eintrag input { font: inherit; font-size: 20px; width: 11em; padding: 2px 8px; border: 1.5px solid #2a282e; border-radius: 4px 7px 3px 6px; background: #fbfaf5; color: #2a282e; }
+#start .eintrag button { font: inherit; font-size: 18px; padding: 2px 12px; border: 1.5px solid #2a282e; border-radius: 6px 3px 7px 4px; background: #e9e5da; color: #2a282e; cursor: pointer; }
+#start ol.beste { margin: 12px 0 4px; padding: 0; list-style: none; counter-reset: platz; min-width: 320px; }
+#start ol.beste li { counter-increment: platz; display: flex; gap: 12px; align-items: baseline; padding: 1px 0; border-bottom: 1px dashed rgba(42,40,46,.25); }
+#start ol.beste li::before { content: counter(platz) "."; width: 1.6em; text-align: right; color: #77737e; }
+#start ol.beste li span { flex: 1; text-align: left; }
+#start ol.beste li i { font-style: normal; color: #77737e; font-size: .85em; }
+#start ol.beste li.neu { color: #2860b8; }
+
 </style>
 </head>
 <body>
@@ -96,6 +109,7 @@ body.mobil #touch { display: block; position: fixed; inset: 0; z-index: 10; }
     <span id="ab-hammer">Hammer</span>
     <span id="ab-dash">Sprint</span>
   </div>
+  <div id="punkte"></div>
   <div id="uhr"></div>
   <div id="boss"><b id="boss-name">Zerberus</b><span id="boss-koepfe"><i></i><i></i><i></i></span><span id="boss-rahmen"><span id="boss-balken"></span></span></div>
   <div id="name"></div>
@@ -1810,13 +1824,14 @@ const DASH = { dur: 12, v: 4.2, cd: 24, endV: 1.9 };
 
 // Waffen: Dauer des Schlags (Bilder), Treffer-Bilder a0 bis a1, Schaden
 const WEAPONS = {
-  knife: { name: 'Messer', dur: 16, a0: 4, a1: 9, dmg: 1 },
-  sword: { name: 'Schwert', dur: 22, a0: 6, a1: 12, dmg: 2 },
+  knife: { name: 'Messer', dur: 11, a0: 2, a1: 6, dmg: 1 },
+  sword: { name: 'Schwert', dur: 15, a0: 3, a1: 9, dmg: 2 },
   hammer: { name: 'Hammer', dur: 34, a0: 16, a1: 21, dmg: 3 }
 };
 const WEAPON_ORDER = ['knife', 'sword', 'hammer'];
 function hasWeapon() { return WEAPON_ORDER.some(k => Abil[k]); }
-function bestWeapon() { for (let i = WEAPON_ORDER.length - 1; i >= 0; i--) if (Abil[WEAPON_ORDER[i]]) return WEAPON_ORDER[i]; return 'knife'; }
+// Zum Kämpfen am besten: Schwert, sonst Messer; der Hammer nur, wenn sonst nichts da ist
+function bestWeapon() { for (const k of ['sword', 'knife', 'hammer']) if (Abil[k]) return k; return 'knife'; }
 function cycleWeapon() {
   const own = WEAPON_ORDER.filter(k => Abil[k]);
   if (own.length < 2) return false;
@@ -1907,10 +1922,12 @@ function playerUpdate() {
   if (Input.pressed.attack && hasWeapon() && P.atkT === 0 && P.atkCD === 0 && (P.state === 'normal')) {
     if (!Abil[P.weapon]) P.weapon = bestWeapon();
     P.atkT = 1; P.atkW = P.weapon; P.idleT = 0; P.atkWall = false;
+    // Vor einer rissigen Mauer greift der Ritter von selbst zum Hammer (falls er einen hat)
+    if (Abil.hammer && P.atkW !== 'hammer' && crackedInBox(P.face > 0 ? P.x + 1 : P.x - 21, P.y - 22, 20, 23)) P.atkW = 'hammer';
     if (P.atkW === 'knife') Sfx.stab(); else if (P.atkW === 'hammer') Sfx.heave();
   }
 
-  if (P.state === 'dead') { P.deadT++; if (P.deadT > 55) respawn(); return; }
+  if (P.state === 'dead') { P.deadT++; if (P.deadT === 56 && !lebenWeg()) respawn(); return; }
   if (P.state === 'hang') return updHang(dir, D, U);
   if (P.state === 'climb') return updClimb();
   if (P.state === 'enter') {
@@ -2342,6 +2359,7 @@ function targetPose(a, t) {
   }
   // Waffe schwingen
   if (P.atkT > 0) weaponPose(s, P.atkT);
+  else if (zielt()) { s[7] = -1.4; s[8] = -12.8 + (P.crouch ? 4.5 : 0); s[2] -= 0.1; }   // Messer zum Wurf über die Schulter
   // Landen: Hüfte sackt ein, Knie knicken (IK erledigt den Rest)
   if (P.landSq > 0 && P.onG) {
     s[1] += P.landSq; s[2] += P.landSq * 0.08; s[8] += P.landSq * 0.6; s[10] += P.landSq * 0.6; s[3] += P.landSq * 0.3; s[5] -= P.landSq * 0.3;
@@ -2355,16 +2373,16 @@ function armAt(ang, rr, low) { return [0.3 + Math.cos(ang) * rr, -8.6 + low + Ma
 function weaponPose(s, f) {
   const low = P.crouch ? 4.5 : 0;
   if (P.atkW === 'knife') {
-    if (f <= 3) { s[7] = -0.8; s[8] = -7.2 + low; s[2] -= 0.08; }
-    else if (f <= 9) { s[7] = 5.6; s[8] = -6.6 + low; s[2] += 0.22; s[0] += 0.4; }
-    else { const k = (f - 9) / 7; s[7] = lerp(5.6, s[7], k); s[8] = lerp(-6.6 + low, s[8], k); }
+    if (f <= 2) { s[7] = -0.8; s[8] = -7.2 + low; s[2] -= 0.08; }
+    else if (f <= 6) { s[7] = 5.6; s[8] = -6.6 + low; s[2] += 0.22; s[0] += 0.4; }
+    else { const k = (f - 6) / 5; s[7] = lerp(5.6, s[7], k); s[8] = lerp(-6.6 + low, s[8], k); }
     return;
   }
   if (P.atkW === 'sword') {
     let ang, k = 1;
-    if (f <= 5) { ang = lerp(-0.6, -2.1, smooth(f / 5)); s[2] -= 0.12; }
-    else if (f <= 12) { ang = lerp(-2.1, 0.7, smooth((f - 5) / 7)); s[2] += 0.25; s[0] += 0.5; }
-    else { ang = 0.7; k = 1 - (f - 12) / 10; }
+    if (f <= 3) { ang = lerp(-0.6, -2.1, smooth(f / 3)); s[2] -= 0.12; }
+    else if (f <= 8) { ang = lerp(-2.1, 0.7, smooth((f - 3) / 5)); s[2] += 0.25; s[0] += 0.5; }
+    else { ang = 0.7; k = 1 - (f - 8) / 7; }
     const h = armAt(ang, 3.9, low);
     s[7] = lerp(s[7], h[0], k); s[8] = lerp(s[8], h[1], k);
     return;
@@ -2677,7 +2695,7 @@ function ritterWaffe(g, J, p, r) {
   if (w === 'knife' && attackActive()) {
     for (let i = 0; i < 3; i++) { const y = -7.6 + i * 1.0 + (P.crouch ? 4.5 : 0); sketchLine(g, 5.5 + i * 0.6, y, 10.5 - i * 0.4, y + 0.3, { w: 0.22, a: 0.55 - i * 0.12, jit: 0.1, over: 0.3, passes: 1, rng: r }); }
   }
-  if (w === 'sword' && P.atkT > 0 && P.atkT <= 14) {
+  if (w === 'sword' && P.atkT > 0 && P.atkT <= 10) {
     const cur = Math.atan2(dy, dx), a0 = Math.max(-2.1, cur - 2.2);
     for (let k = 0; k < 3; k++) { const R = 8.6 - k * 1.1, pts = []; for (let i = 0; i <= 10; i++) { const a = lerp(a0, cur, i / 10); pts.push([J.sh[0] + Math.cos(a) * R, J.sh[1] + Math.sin(a) * R]); } sketchPoly(g, pts, o(k)); }
   }
@@ -2815,26 +2833,28 @@ function updateEnemies() {
   }
 }
 
-function hitEnemy(e) {
-  const W = WEAPONS[P.atkW];
+// von: wer trifft (Ritter oder geworfenes Messer): Ort x, Blickrichtung face, Waffe w
+function hitEnemy(e, von) {
+  const vonR = !von; if (vonR) von = { x: P.x, face: P.face, w: P.atkW };
+  const W = WEAPONS[von.w];
   const X = EXTRA[e.type];
   if (X && X.hit && X.hit(e) === false) return;   // abgewehrt
   // Skelett-Wache: Schild vorn hält das Messer ab
-  if (e.type === 'guard' && P.atkW === 'knife' && Math.sign(P.x - e.x) === e.face && e.state !== 'stun') {
+  if (e.type === 'guard' && von.w === 'knife' && Math.sign(von.x - e.x) === e.face && e.state !== 'stun') {
     e.flash = 10; e.block = 12; e.kb = -e.face * 0.8;
     FX.sparkle(e.x + e.face * 4, e.y - 7, 6); Sfx.clank(); FX.hitstop = 3;
-    P.vx = e.face * 1.2;
+    if (vonR) P.vx = e.face * 1.2;
     if (!Game.toldShield) { Game.toldShield = true; toast('Klong! Der Schild hält das Messer ab. Spring drüber und stich von hinten.', 3200); }
     return;
   }
-  e.hp -= W.dmg; e.flash = 14; FX.hitstop = P.atkW === 'hammer' ? 7 : 5;
+  e.hp -= W.dmg; e.flash = 14; FX.hitstop = von.w === 'hammer' ? 7 : 5;
   FX.sparkle(e.x, e.type === 'guard' ? e.y - 7 : e.y, 8); Sfx.hit();
-  if (e.type === 'guard') { e.kb = P.face * (1.4 + W.dmg * 0.4); e.state = 'stun'; e.t = 0; e.vy = -1.2; }
-  else if (e.type === 'ghost') { e.vx = P.face * 3; e.vy = -1; e.flee = 50; }
+  if (e.type === 'guard') { e.kb = von.face * (1.4 + W.dmg * 0.4); e.state = 'stun'; e.t = 0; e.vy = -1.2; }
+  else if (e.type === 'ghost') { e.vx = von.face * 3; e.vy = -1; e.flee = 50; }
   else if (X) { if (X.knock) X.knock(e); }
-  else { e.vx = P.face * 2.4; e.vy = -1.2; }
+  else { e.vx = von.face * 2.4; e.vy = -1.2; }
   if (e.hp <= 0) {
-    e.state = 'dead'; e.deadT = 0; FX.shake = 2;
+    e.state = 'dead'; e.deadT = 0; FX.shake = 2; punkte(PUNKTE[e.type], e.x, e.y - 10);
     if (e.type === 'guard') { Sfx.boneBreak(); e.bones = makeBones(e); }
     else if (e.type === 'ghost') Sfx.ghostDie();
     else if (X && X.die) X.die(e);
@@ -2870,22 +2890,29 @@ function updateBat(e, playerOk) {
       if (e.t > 18) { e.state = 'fly'; e.cd = 50 + Math.random() * 40; }
       break;
     case 'fly': {
+      // bleibt auf ihrer Seite schräg vor dem Ritter, etwa in Kopfhöhe darüber
       if (!playerOk || dist > 230) { e.state = 'home'; break; }
-      const px = tx + Math.sin(e.t * 0.025 + e.ph) * 34;
-      const py = ty - 30 + Math.sin(e.t * 0.07 + e.ph) * 8;
-      e.vx += (px - e.x) * 0.004 + (Math.random() - 0.5) * 0.12;
-      e.vy += (py - e.y) * 0.006 + (Math.random() - 0.5) * 0.12;
-      e.vx *= 0.95; e.vy *= 0.95;
+      const side = Math.sign(e.x - tx) || 1;
+      const px = tx + side * (52 + Math.sin(e.t * 0.03 + e.ph) * 8);
+      const py = ty - 16 + Math.sin(e.t * 0.07 + e.ph) * 5;
+      e.vx += (px - e.x) * 0.003 + (Math.random() - 0.5) * 0.06;
+      e.vy += (py - e.y) * 0.004 + (Math.random() - 0.5) * 0.06;
+      e.vx *= 0.93; e.vy *= 0.93;
       e.cd--;
-      if (e.cd <= 0 && dist < 110) { e.state = 'windup'; e.t = 0; Sfx.screech(); }
+      if (e.cd <= 0 && dist < 90 && Math.abs(e.x - tx) > 34) { e.state = 'windup'; e.t = 0; Sfx.screech(); }
       break;
     }
     case 'windup':
-      e.vx *= 0.85; e.vy *= 0.85; e.vy -= 0.03;
-      if (e.t > 22) { const d = Math.hypot(dx, dy) || 1, sp = 2.7; e.vx = dx / d * sp; e.vy = dy / d * sp; e.state = 'dive'; e.t = 0; }
+      // holt Luft (gut zu sehen), dann flacher Anflug von vorn auf Brusthöhe
+      e.vx *= 0.85; e.vy *= 0.85; e.vy -= 0.02;
+      if (e.t > 30) {
+        const zx = tx, zy = P.y - 11, ddx = zx - e.x, ddy = zy - e.y, d = Math.hypot(ddx, ddy) || 1, sp = 1.35;
+        e.vx = ddx / d * sp; e.vy = Math.min(ddy / d * sp, 0.55); e.state = 'dive'; e.t = 0; e.dir = Math.sign(ddx) || 1;
+      }
       break;
     case 'dive':
-      if (e.t > 45 || e.y > ty + 10) { e.state = 'fly'; e.cd = 90 + Math.random() * 60; e.vy = -1.6; }
+      // fliegt am Ritter vorbei und steigt dahinter wieder auf
+      if (e.t > 80 || (e.x - tx) * e.dir > 26) { e.state = 'fly'; e.cd = 110 + Math.random() * 60; e.vy = -1.1; }
       break;
     case 'home': {
       const hdx = e.hx - e.x, hdy = e.hy - e.y;
@@ -3547,6 +3574,141 @@ EXTRA.worm.draw = function (g, e) {
   g.restore();
 };
 
+// ---------- Messer werfen ----------
+// Mit dem Messer in der Hand: kurz drücken sticht, lange halten zielt. Ein Pfeil pendelt
+// zwischen schräg oben und leicht unten. Beim Loslassen fliegt das Messer in diese Richtung.
+const WURF = { halten: 14, pause: 22, v: 4.4 };
+const Dolche = [];
+
+function zielt() { return P.weapon === 'knife' && Abil.knife && P.state === 'normal' && (P.zielT || 0) >= WURF.halten; }
+function zielWinkel() { return -0.5 + Math.sin(((P.zielT || 0) - WURF.halten) * 0.07) * 0.6; }
+
+function wurfUpdate() {
+  if (P.wurfCD > 0) P.wurfCD--;
+  if (P.weapon !== 'knife' || !Abil.knife || P.state !== 'normal' || Game.cine) { P.zielT = 0; return; }
+  if (Input.down.attack) P.zielT = (P.zielT || 0) + 1;
+  else { if (zielt() && !(P.wurfCD > 0)) werfen(); P.zielT = 0; }
+}
+
+function werfen() {
+  const a = zielWinkel();
+  Dolche.push({ x: P.x + P.face * 4, y: P.y - 11, vx: P.face * Math.cos(a) * WURF.v, vy: Math.sin(a) * WURF.v, steckt: 0, life: 90 });
+  P.wurfCD = WURF.pause; P.atkT = 1; P.atkW = 'knife'; P.atkWall = true;
+  Sfx.swish();
+}
+
+function updateDolche() {
+  for (const d of Dolche) {
+    d.life--;
+    if (d.steckt) { d.steckt++; continue; }
+    d.vy += 0.035; d.x += d.vx; d.y += d.vy;
+    if (solidPx(d.x, d.y)) { d.steckt = 1; d.life = Math.min(d.life, 40); Sfx.clank(); FX.sparkle(d.x, d.y, 4); continue; }
+    for (const e of Enemies) {
+      if (e.state === 'dead') continue;
+      const b = enemyBox(e);
+      if (d.x > b.x0 - 1 && d.x < b.x1 + 1 && d.y > b.y0 - 1 && d.y < b.y1 + 1) {
+        hitEnemy(e, { x: d.x - d.vx * 3, face: Math.sign(d.vx) || 1, w: 'knife' });
+        d.life = 0; break;
+      }
+    }
+  }
+  for (let i = Dolche.length - 1; i >= 0; i--) if (Dolche[i].life <= 0) Dolche.splice(i, 1);
+}
+
+function drawWurf(g) {
+  for (const d of Dolche) {
+    g.globalAlpha = d.steckt ? Math.min(1, d.life / 20) : 1;
+    teil(g, 'ritter', 'knife', d.x, d.y, Math.atan2(d.vy, d.vx) - 0.12, 1, 1);
+  }
+  g.globalAlpha = 1;
+  if (!zielt() || P.wurfCD > 0) return;
+  // Zielpfeil: gestrichelte Bahn und Spitze
+  const a = zielWinkel(), c = Math.cos(a) * P.face, s = Math.sin(a), x0 = P.x + P.face * 4, y0 = P.y - 11;
+  const r = srand(Game.t >> 2);
+  for (let i = 1; i <= 6; i++) { const k = i * 5; punkt(g, x0 + c * k, y0 + s * k + 0.0175 * (k / WURF.v) ** 2, 0.45, '40,110,200', 0.85); }
+  const tx = x0 + c * 36, ty = y0 + s * 36, n = [-s * P.face, Math.cos(a)];
+  linie(g, tx, ty, tx - c * 3 + n[0] * 1.6, ty - s * 3 + n[1] * 1.6 * P.face, 0.4, 0.9, r, '40,110,200');
+  linie(g, tx, ty, tx - c * 3 - n[0] * 1.6, ty - s * 3 - n[1] * 1.6 * P.face, 0.4, 0.9, r, '40,110,200');
+}
+
+// ---------- Leben, Punkte, Bestenliste ----------
+// Ein Spiel hat drei Leben. Wer alle verliert oder Level 15 schafft, trägt seinen Namen ein.
+// Die Bestenliste lebt nur im Speicher der Seite: nach dem Neuladen ist sie leer.
+const LEBEN = 3;
+const PUNKTE = { bat: 100, spider: 100, spore: 100, ghost: 150, toad: 150, guard: 200, archer: 200, beetle: 200, worm: 200, harpy: 250 };
+const BOSS_PUNKTE = { zerberus: 2000, ork: 3000, drache: 5000 };
+const Beste = [];
+const Plopp = [];
+
+function neuesSpiel(i) { Game.lives = LEBEN; Game.score = 0; startLevel(i); }
+
+function punkte(n, x, y) {
+  if (!n || Game.levelIdx === UEBUNG) return;
+  Game.score = (Game.score || 0) + n;
+  if (x != null) Plopp.push({ x, y, n, t: 0 });
+}
+function bossPunkte() { const B = Boss, k = B && (B.kind || (Level.def.boss && Level.def.boss.type)) || 'zerberus'; punkte(BOSS_PUNKTE[k] || 2000, B.x, B.y - 30); }
+// Bonus am Levelende: 1000 plus Zeitbonus
+function levelBonus() {
+  const def = Level.def;
+  const zeit = def.timer ? Math.ceil(Game.timeLeft / 60) * 10 : Math.max(0, 240 - Math.ceil(Game.time / 60)) * 4;
+  const b = 1000 + zeit;
+  punkte(b);
+  return b;
+}
+
+// Leben weg; true, wenn das Spiel vorbei ist
+function lebenWeg() {
+  if (Game.levelIdx === UEBUNG || Game.lives == null) return false;
+  Game.lives--;
+  if (Game.lives <= 0) { Game.lives = 0; spielEnde(false); return true; }
+  toast(Game.lives === 1 ? 'Noch ein Leben!' : `Noch ${Game.lives} Leben`, 1800);
+  return false;
+}
+
+// Name eintragen (nach dem letzten Leben oder nach Level 15)
+function spielEnde(gewonnen) {
+  Game.mode = 'name'; Musik.stop();
+  const lvl = LEVEL_ORDER.indexOf(Game.levelIdx) + 1;
+  overlay(`<h1>${gewonnen ? 'Geschafft!' : 'Keine Leben mehr'}</h1>
+    <p>${gewonnen ? 'Alle fünfzehn Level, sogar die Drachin Kira!' : `Bis Level ${lvl} gekommen.`}</p>
+    <p class="gross">${Game.score} Punkte</p>
+    <p class="eintrag">Dein Name: <input id="spielername" maxlength="14" autocomplete="off" spellcheck="false"> <button id="eintragen">Eintragen</button></p>
+    <p class="leise">Die Liste bleibt nur, bis die Seite neu geladen wird.</p>`);
+  const inp = $('spielername');
+  setTimeout(() => inp && inp.focus(), 50);
+  $('eintragen').onclick = eintragen;
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); eintragen(); } e.stopPropagation(); };
+  Game.endeLevel = lvl; Game.gewonnen = gewonnen;
+}
+function eintragen() {
+  if (Game.mode !== 'name') return;
+  const name = ($('spielername').value || '').trim() || 'Ritter ohne Namen';
+  const neu = { name, punkte: Game.score, level: Game.gewonnen ? 'alle' : Game.endeLevel };
+  Beste.push(neu); Beste.sort((a, b) => b.punkte - a.punkte); if (Beste.length > 10) Beste.length = 10;
+  Game.mode = 'liste';
+  overlay(`<h1>Bestenliste</h1>${listeHtml(neu)}<p class="klein">${typeof Daumen !== 'undefined' && Daumen.on ? 'Tippen' : 'Enter'}: zum Startbild</p>`);
+}
+function esc(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function listeHtml(mark, n = 10) {
+  if (!Beste.length) return '';
+  return '<ol class="beste">' + Beste.slice(0, n).map(b => `<li${b === mark ? ' class="neu"' : ''}><span>${esc(b.name)}</span><b>${b.punkte}</b><i>${b.level === 'alle' ? 'alle Level' : 'Level ' + b.level}</i></li>`).join('') + '</ol>';
+}
+
+function updatePlopp() { for (const p of Plopp) { p.t++; p.y -= 0.35; } for (let i = Plopp.length - 1; i >= 0; i--) if (Plopp[i].t > 60) Plopp.splice(i, 1); }
+function drawPlopp(g) {
+  g.font = '7px Noteworthy, "Bradley Hand", cursive'; g.textAlign = 'center';
+  for (const p of Plopp) { g.fillStyle = `rgba(40,110,200,${Math.min(1, (60 - p.t) / 20)})`; g.fillText('+' + p.n, p.x, p.y); }
+  g.textAlign = 'left';
+}
+function updatePunkteHud() {
+  const el = $('punkte'); if (!el) return;
+  const an = Game.mode !== 'title' && Game.levelIdx !== UEBUNG && Game.lives != null;
+  const txt = an ? `${'♥'.repeat(Game.lives)}${'♡'.repeat(Math.max(0, LEBEN - Game.lives))}  ${Game.score} Punkte` : '';
+  if (el.textContent !== txt) el.textContent = txt;
+  el.classList.toggle('an', an);
+}
+
 // ---------- Neue Spielregeln ab Level 9 ----------
 // Schlamm (Level.mud: bremst, Sprung niedriger) und Sprungpilze (Level.sh: schleudern hoch).
 // Fässer, Pendel, Wind, Dunkelheit und Lavablasen kommen als Listen aus der Level-Beschreibung.
@@ -3995,7 +4157,7 @@ function loseHead() {
   h.fall = { x: w[0], y: w[1], vx: -B.face * rnd(0.6, 1.2), vy: -2.6, a: 0, va: 0.15 * -B.face };
   FX.burst(w[0], w[1]); FX.shake = 6; FX.hitstop = 14;
   if (B.phase === 2) {
-    B.dead = true; B.deadT = 0; B.state = 'dead';
+    B.dead = true; B.deadT = 0; B.state = 'dead'; bossPunkte();
     Fires.length = 0;
     Sfx.bossDie(); Musik.stop();
     Level.lockIn = false; makeBgMask();
@@ -4380,7 +4542,7 @@ function orkHitByPlayer() {
 }
 function orkDie() {
   const B = Boss;
-  B.dead = true; B.state = 'dead'; B.deadT = 0; B.hp = 0; Wellen.length = 0; Brocken.length = 0;
+  B.dead = true; B.state = 'dead'; B.deadT = 0; B.hp = 0; Wellen.length = 0; Brocken.length = 0; bossPunkte();
   Sfx.orcDie(); Sfx.bossDie(); Musik.stop(); FX.hitstop = 16; FX.shake = 6;
   Level.lockIn = false; makeBgMask();
   $('boss').classList.remove('an');
@@ -4934,7 +5096,7 @@ function drDyingStep() {
   if (t > 70) B.stone = Math.min(1, (t - 70) / 90);
   if (t > 70 && t % 12 === 0) { Sfx.crack(); FX.shake = 2; }
   if (t === 180) {
-    B.dead = true; B.deadT = 0;
+    B.dead = true; B.deadT = 0; bossPunkte();
     Sfx.stone(); Sfx.gold(); FX.shake = 10; FX.hitstop = 10;
     for (let i = 0; i < 12; i++) FX.burst(B.x + rnd(-40, 50), B.floor - rnd(10, 45));
     B.coins = []; for (let i = 0; i < 70; i++) B.coins.push({ x: B.x + rnd(-20, 20), y: B.floor - rnd(15, 30), vx: rnd(-2.6, 2.6), vy: rnd(-5, -2), s: rnd(0, 6) });
@@ -6144,9 +6306,9 @@ const TOASTS = {
   double: 'Feder gefunden: Doppelsprung! In der Luft noch einmal ↑.',
   grab: 'Handschuhe gefunden: Im Sprung zur Wand drücken, dann hältst du dich fest.',
   glide: 'Segel gefunden: In der Luft ↑ drücken und halten (Handy: Segel).',
-  knife: 'Messer gefunden! Mit der Leertaste stichst du zu.',
+  knife: 'Messer gefunden! Kurz drücken sticht. Lange halten zielt, loslassen wirft.',
   sword: 'Ein Schwert! Weiter Schwung, doppelter Schaden. Q wechselt die Waffe.',
-  hammer: 'Ein Riesenhammer! Langsam, aber er zerschlägt rissige Mauern.',
+  hammer: 'Ein Riesenhammer! Vor rissigen Mauern nimmst du ihn von selbst.',
   dash: 'Flinke Stiefel: Sprint! Umschalt drücken (Handy: ») – auch einmal in der Luft.',
   time: 'Sanduhr: +10 Sekunden!'
 };
@@ -6183,6 +6345,7 @@ function fmtTime(frames) {
 }
 
 function updateHud() {
+  updatePunkteHud();
   for (const k of Object.keys(Abil)) { const el = $('ab-' + k); el.classList.toggle('an', Abil[k]); el.classList.toggle('waffe', k === P.weapon && Abil[k] && WEAPON_ORDER.filter(w => Abil[w]).length > 1); }
   const hpTxt = String(P.hp);
   if ($('leben').dataset.hp !== hpTxt) {
@@ -6224,15 +6387,16 @@ function showTitle() {
   if (typeof Daumen !== 'undefined' && Daumen.on) {
     overlay(`<h1>Scribble Knight</h1>
     <p>Links: ◀ ▶ laufen · ▼ ducken · Segel gleiten</p>
-    <p>Rechts: ▲ springen · X zuschlagen · » sprinten · ⛶ Vollbild</p>
-    <p class="klein">Tippen: Level 1 starten</p>
+    <p>Rechts: ▲ springen · X zuschlagen (mit dem Messer: halten wirft) · » sprinten · ⛶ Vollbild</p>
+    <p class="klein">Tippen: Level 1 starten</p>${listeHtml(null, 5)}
     <p class="leise"><a href="https://dm-pkg.de/impressum.html">Impressum</a> · <a href="https://dm-pkg.de/datenschutz.html">Datenschutz</a></p>`);
     return;
   }
   overlay(`<h1>Scribble Knight</h1>
     <p>← → laufen · ↑ springen · ↓ ducken · Leertaste zuschlagen · Q Waffe wechseln</p>
+    <p>Messer: Leertaste halten zielt, loslassen wirft · drei Leben</p>
     <p class="klein">Enter: Level 1 starten</p>
-    <p class="leise">Zahl tippen (2 bis 15): gleich zu diesem Level · U: Übungsgebiet</p>`);
+    <p class="leise">Zahl tippen (2 bis 15): gleich zu diesem Level · U: Übungsgebiet</p>${listeHtml(null, 5)}`);
 }
 
 // ---------- Level starten ----------
@@ -6252,7 +6416,7 @@ function startLevel(i) {
   spawnIcicles();
   spawnMechanik();
   storyReset();
-  Shots.length = 0;
+  Shots.length = 0; Dolche.length = 0;
   FX.parts && (FX.parts.length = 0);
   Level.img = def.bild && BG_IMAGES[def.bild] ? BG_IMAGES[def.bild] : null;
   makeBgMask();
@@ -6275,12 +6439,12 @@ function finishLevel() {
   const def = Level.def;
   const pos = LEVEL_ORDER.indexOf(Game.levelIdx);
   const zeit = def.timer ? `Restzeit ${fmtTime(Game.timeLeft)}` : `Zeit ${fmtTime(Game.time)}`;
-  const stats = `<p>${zeit} · ${Game.deaths}× hingefallen</p>`;
+  const bonus = levelBonus();
+  const stats = `<p>${zeit} · ${Game.deaths}× hingefallen</p>` + (Game.levelIdx === UEBUNG ? '' : `<p>Bonus ${bonus} · zusammen ${Game.score} Punkte</p>`);
   if (pos >= 0 && pos < LEVEL_ORDER.length - 1) {
     overlay(`<h1>${def.name.split(' · ')[0]} geschafft!</h1>${stats}<p class="klein">Enter: weiter zu Level ${pos + 2}</p>`);
   } else if (pos === LEVEL_ORDER.length - 1) {
-    Game.mode = 'end';
-    overlay(`<h1>Geschafft!</h1>${stats}<p>Der Ritter hat den Zerberus, den Ork Grakk und sogar die Drachin Kira besiegt. Alle fünfzehn Level sind geschafft!</p><p class="klein">Enter: zurück zum Anfang</p>`);
+    spielEnde(true);
   } else {
     Game.mode = 'end';
     overlay(`<h1>Übungsgebiet geschafft!</h1>${stats}<p class="klein">Enter: zurück zum Anfang</p>`);
@@ -6288,28 +6452,32 @@ function finishLevel() {
 }
 
 function timeUp() {
-  Game.mode = 'timeout'; Musik.stop(); Sfx.die();
-  overlay(`<h1>Zeit abgelaufen!</h1><p>Die Sanduhren geben je 10 Sekunden.</p><p class="klein">Enter: noch einmal</p>`);
+  Musik.stop(); Sfx.die();
+  if (lebenWeg()) return;
+  Game.mode = 'timeout';
+  overlay(`<h1>Zeit abgelaufen!</h1><p>Die Sanduhren geben je 10 Sekunden. Noch ${Game.lives} Leben.</p><p class="klein">Enter: noch einmal</p>`);
 }
 
 keyHooks.push(code => {
   Sfx.init();
   const go = code === 'Enter' || code === 'Space' || code === 'ArrowUp' || code === 'KeyW' || code === 'NumpadEnter';
   if (Game.mode === 'title') {
-    if (go) startLevel(LEVEL_ORDER[0]);
+    if (go) neuesSpiel(LEVEL_ORDER[0]);
     else if (/^(Digit|Numpad)\d$/.test(code)) {
       // Level per Nummer: 2 bis 9 sofort, 1 wartet kurz auf eine zweite Ziffer (10 bis 15)
       zifferPuffer += code.slice(-1); clearTimeout(zifferUhr);
       const n = +zifferPuffer;
-      const los = m => { zifferPuffer = ''; if (m >= 1 && m <= LEVEL_ORDER.length) startLevel(LEVEL_ORDER[m - 1]); };
+      const los = m => { zifferPuffer = ''; if (m >= 1 && m <= LEVEL_ORDER.length) neuesSpiel(LEVEL_ORDER[m - 1]); };
       if (zifferPuffer.length >= 2 || n >= 2) los(n); else zifferUhr = setTimeout(() => los(n), 700);
     }
-    else if (code === 'KeyU') startLevel(UEBUNG);
+    else if (code === 'KeyU') neuesSpiel(UEBUNG);
     return;
   }
   if (Game.mode === 'done') { if (go) startLevel(LEVEL_ORDER[LEVEL_ORDER.indexOf(Game.levelIdx) + 1]); return; }
   if (Game.mode === 'timeout') { if (go) startLevel(Game.levelIdx); return; }
   if (Game.mode === 'end') { if (code === 'Enter' || code === 'Space') showTitle(); return; }
+  if (Game.mode === 'name') return;   // Name wird im Eingabefeld getippt
+  if (Game.mode === 'liste') { if (code === 'Enter' || code === 'Space' || code === 'Escape') showTitle(); return; }
   switch (code) {
     case 'Enter': case 'NumpadEnter': Story.enter = true; break;
     case 'KeyH': Game.debug = !Game.debug; $('debug').classList.toggle('an', Game.debug); break;
@@ -6358,7 +6526,7 @@ function updateWorld() {
         continue;
       }
       Abil[pk.kind] = true;
-      if (WEAPONS[pk.kind]) P.weapon = pk.kind;
+      if (WEAPONS[pk.kind] && pk.kind !== 'hammer') P.weapon = pk.kind;
       FX.hitstop = 10; FX.sparkle(pk.x, pk.y, 30, '#fff3c4'); Sfx.pickup(); toast(TOASTS[pk.kind], 4200);
       if (pk.kind === 'double') P.canDouble = true;
     }
@@ -6416,12 +6584,15 @@ function step() {
   if (storyStep()) { updateFigure(); FX.update(); updateCamera(); Game.t++; clearPressed(); return; }   // Gespräch: alles steht
   if (Game.cine) { Input.down = {}; Input.pressed = {}; }   // Zwischenszene: Ritter steht still
   playerUpdate();
+  wurfUpdate();
   updateCrumbles();
   updateEnemies();
   updateBoss();
   updateIcicles();
   updateMechanik();
   updateShots();
+  updateDolche();
+  updatePlopp();
   updateWorld();
   updateFigure();
   FX.update();
@@ -6540,6 +6711,8 @@ function render() {
   drawFigure(g);
   drawStory(g);
   drawShots(g);
+  drawWurf(g);
+  drawPlopp(g);
   FX.draw(g);
   drawDarkness(cx, cy);
   drawSprechblasen(g, cx, cy);
@@ -6612,6 +6785,12 @@ if (MOBIL) {
     for (const t of e.changedTouches) {
       const extra = t.target.closest('[data-tap]');
       if (extra) { extra.classList.add('druck'); setTimeout(() => extra.classList.remove('druck'), 150); tapAction(extra.dataset.tap); continue; }
+      if (Game.mode === 'name') {
+        // Name eintragen: Feld antippen öffnet die Tastatur, Knopf trägt ein
+        const n = document.elementsFromPoint(t.clientX, t.clientY).find(q => q.tagName === 'INPUT' || q.tagName === 'BUTTON');
+        if (n && n.tagName === 'INPUT') n.focus(); else if (n) n.click();
+        continue;
+      }
       if (Game.mode !== 'play') {
         // Zwischenbilder: Links öffnen, sonst wie Enter
         const a = document.elementsFromPoint(t.clientX, t.clientY).find(n => n.tagName === 'A');
